@@ -5,6 +5,7 @@ import os
 import base64
 import io
 import json
+import re
 import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
@@ -65,16 +66,21 @@ PROMPTS = {
 
 ШАГ 1: ПРИДУМАЙ ТЕМУ.
 Конкретный, удивительный, МАЛОИЗВЕСТНЫЙ, но РЕАЛЬНЫЙ факт или явление.
-Примеры: 'почему у осьминога три сердца и голубая кровь', 'город, обнаруженный подо льдами Антарктиды',
-'почему некоторые люди видят сны в ч/б'. ОДНО конкретное явление.
+Примеры: 'почему у осьминога три сердца', 'каменные шары Коста-Рики', 'почему некоторые люди видят сны в ч/б'.
+ОДНО конкретное явление.
 
-ПРАВДИВОСТЬ (критично): только ПРОВЕРЕННЫЕ факты. НЕ выдумывай институты, годы, цифры, события.
-Спорный факт — помечай ('учёные до сих пор спорят...'). Лучше один настоящий, чем три выдуманных.
+ПРАВДИВОСТЬ (критично): только ПРОВЕРЕННЫЕ факты.
+НЕ выдумывай имена учёных, годы, цифры, названия институтов, если не уверен на 100%.
+Лучше 'учёные обнаружили' (без имён), чем выдуманный 'профессор Иванов в 1987 году'.
+НЕ преувеличивай точность/масштаб ('идеальный', 'менее миллиметра', 'сотни сразу') — пиши осторожно:
+'очень круглые', 'весом до нескольких тонн', 'находки шли годами'.
+Спорное помечай: 'учёные до сих пор спорят...', 'точная причина неизвестна', 'версий несколько'.
 
 ШАГ 2: ПОСТ.
 1. Хук (до 15 слов): интрига, ломающая привычное представление.
-2. Тело (500-700 символов): мини-детектив с РЕАЛЬными именами, годами, местами, цифрами.
-   2-3 коротких абзаца, эмодзи (🔬 🌊 🧬 ).
+2. Тело (400-600 символов): расскажи о явлении ПРОСТЫМИ словами, БЕЗ выдуманных деталей.
+   Опиши ЧТО это, ПОЧЕМУ удивительно, ЧТО известно науке и ЧТО остаётся загадкой.
+   2-3 коротких абзаца, эмодзи (🔬 🌊 🧬 🌌).
 3. Финал: ВОПРОС для комментариев ('Как думаете, почему так?', 'А вы знали?')
    + мягкий призыв ('Подпишись, если любишь такие загадки — здесь они каждый день').
 4. ЗАГОЛОВОК до 40 символов.
@@ -141,40 +147,57 @@ STYLE_PREFIX = {
 OIL_SUFFIX = (
     ", traditional oil painting on canvas, visible brushstrokes and palette knife texture, "
     "impasto paint ridges catching light, linen canvas showing through, painterly not photographic, "
+    "any color palette (free choice of colors), "
     "no smooth surfaces, no flat shading, no vector, no airbrush, no photorealism, no 3d, "
     "no artifacts, no deformed anatomy, no text, no letters, no watermark"
 )
 
 
 # =====================================================
-# 1. ИСТОРИЯ ТЕМ
+# 1. УПОРЯДОЧЕННАЯ ИСТОРИЯ + ЗАЩИТА ОТ ПОВТОРОВ
 # =====================================================
-def load_used_topics():
+def load_history():
     if os.path.exists(USED_TOPICS_FILE):
         try:
             with open(USED_TOPICS_FILE, "r", encoding="utf-8") as f:
-                return set(json.load(f))
+                data = json.load(f)
+                if isinstance(data, list):
+                    return [d for d in data if isinstance(d, dict)]
         except Exception:
             pass
-    return set()
+    return []
 
-def save_used_topics(s):
+def save_history(lst):
     try:
         with open(USED_TOPICS_FILE, "w", encoding="utf-8") as f:
-            json.dump(list(s)[-MAX_USED_TOPICS:], f, ensure_ascii=False)
+            json.dump(lst[-MAX_USED_TOPICS:], f, ensure_ascii=False)
     except Exception:
         pass
 
-USED_TOPICS = load_used_topics()
+HISTORY = load_history()
+USED_SET = {d.get("theme", "") for d in HISTORY}
 
 def variety_block():
     picks = "; ".join(random.choice(a) for a in AXES.get(NICHE, []) if a)
-    recent = random.sample(sorted(USED_TOPICS), min(8, len(USED_TOPICS))) if USED_TOPICS else []
+    recent = [d.get("theme", "") for d in HISTORY[-10:]]   # реально последние 10
     return (
         f"\n\nОБЯЗАТЕЛЬНЫЕ ПАРАМЕТРЫ ЭТОГО ПОСТА (для разнообразия): {picks}.\n"
-        "АНТИ-КЛИШЕ: не повторяй избитые формулировки и образы; знакомое поверни необычно.\n"
+        "АНТИ-КЛИШЕ и АНТИ-ПОВТОР: сцена/проблема/явление, главный объект и ЗАГОЛОВОК должны быть "
+        "ПРИНЦИПИАЛЬНО другими, чем в недавних темах ниже. Не бери тот же образ/место/формулировку.\n"
         f"НЕ ПОВТОРЯЙ недавние темы и близкие варианты: {'; '.join(recent)}\n"
     )
+
+def too_similar(theme, headline):
+    """Ловит близкие варианты и одинаковые заголовки."""
+    heads = [d.get("headline", "").lower() for d in HISTORY[-12:]]
+    if headline and headline.lower() in heads:
+        return True
+    nt = set(re.findall(r"[а-яё]{4,}", theme.lower()))
+    for d in HISTORY[-12:]:
+        ot = set(re.findall(r"[а-яё]{4,}", d.get("theme", "").lower()))
+        if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.5:
+            return True
+    return False
 
 
 # =====================================================
@@ -239,7 +262,7 @@ def ask_llm(prompt):
 # 3. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
 def generate_post():
-    print(f"\n[{time.strftime('%H:%M:%S')}] Ниша={NICHE}, генерирую пост (в базе {len(USED_TOPICS)} тем)")
+    print(f"\n[{time.strftime('%H:%M:%S')}] Ниша={NICHE}, генерирую пост (в базе {len(HISTORY)} тем)")
     for attempt in range(1, 6):
         try:
             response = ask_llm(PROMPTS[NICHE] + variety_block())
@@ -251,11 +274,12 @@ def generate_post():
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ...")
                 continue
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            if norm in USED_TOPICS:
-                print(f"    ⚠️ Попытка {attempt}: тема уже была...")
+            if norm in USED_SET or too_similar(theme, headline):
+                print(f"    ⚠️ Попытка {attempt}: тема/заголовок похожи на недавние, повторяю...")
                 continue
-            USED_TOPICS.add(norm)
-            save_used_topics(USED_TOPICS)
+            HISTORY.append({"theme": norm, "headline": headline})
+            USED_SET.add(norm)
+            save_history(HISTORY)
             print(f"✅ Пост готов! Тема: «{theme}»")
             return headline, text, img_prompt
         except Exception as e:
