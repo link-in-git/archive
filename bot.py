@@ -10,8 +10,6 @@ import textwrap
 from PIL import Image, ImageDraw, ImageFont
 
 # ================= НАСТРОЙКИ =================
-NICHE = os.getenv("NICHE", "insight")   # insight | archive | aesthetics
-
 TG_TOKEN = os.getenv("TG_TOKEN", "")
 TG_CHANNEL = os.getenv("TG_CHANNEL", "")
 VK_TOKEN = os.getenv("VK_TOKEN", "")
@@ -30,38 +28,10 @@ GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
+FACTS_FILE = os.getenv("FACTS_FILE", "facts_archive.json")   # банк проверенных фактов
 
-# ================= ПРОМПТЫ ПО НИШАМ =================
-PROMPTS = {
-"insight": """
-Ты — эксперт по популярной психологии и продуктивности. Канал «Инсайт дня».
-
-ШАГ 1: ПРИДУМАЙ ТЕМУ.
-Конкретная everyday-проблема или ситуация, знакомая каждому (не абстракция вроде 'психология').
-Примеры: 'почему мы откладываем важное до последнего', 'как перестать сравнивать себя с другими',
-'почему после обеда клонит в сон'. ОДНА конкретная проблема.
-
-ПРАВДИВОСТЬ (критично): только РЕАЛЬНЫЕ, научно подтверждённые факты и механизмы.
-НЕ выдумывай исследования, цифры, цитаты, названия институтов. Не уверен — пиши общий, но верный совет.
-
-ШАГ 2: ПОСТ.
-1. Хук (первая строка, до 12 слов): цепляющее утверждение/вопрос, ломающее ожидание.
-2. Тело (400-600 символов): 2-3 применимых совета или объяснение механизма простым языком.
-   Короткие абзацы, эмодзи-якоря (🧠 ⚡ 🎯 💡).
-3. Финал: призыв '📌 Сохрани, чтобы не потерять' или 'Перешли тому, кому это нужно'
-   + ПРОСТОЙ вопрос для комментариев ('А у вас так бывает?', 'Что попробуете первым?').
-4. ЗАГОЛОВОК до 35 символов для картинки.
-5. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Surreal conceptual oil painting, visible brushstrokes, palette knife texture,'
-   затем КРАТКО (до 25 слов) сюрреалистичную ВИЗУАЛЬНУЮ МЕТАФОРУ проблемы (не человек за столом).
-   Мазок и фактура масла на каждой поверхности. Цвета любые. НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
-
-Формат строго (без вступлений, без markdown):
-ТЕМА: [5-10 слов]
-ЗАГОЛОВОК: [...]
-ТЕКСТ: [хук + тело + призыв + вопрос]
-ПРОМПТ: [англ. метафора маслом]
-""",
-"archive": """
+# ================= ПРОМПТ: АРХИВ (генеративный фолбэк) =================
+PROMPT = """
 Ты — ведущий канала «Архив необъяснимого»: о реальных загадках И об удивительных, но объяснимых явлениях.
 Честность важнее «загадочности». НЕ превращай объяснённое в тайну.
 
@@ -72,28 +42,26 @@ PROMPTS = {
 ШАГ 2: ОПРЕДЕЛИ СТАТУС (обязательно).
 - Если наука в целом ОБЪЯСНИЛА механизм → статус «ОБЪЯСНЕНО, НО УДИВИТЕЛЬНО».
   НЕ называй это загадкой/аномалией/необъяснимым. Дай ПРАВИЛЬНОЕ научное объяснение
-  (для поющих дюн: синхронное движение песчаного слоя + акустический резонанс дюны как волновода,
-  а НЕ просто 'трение'). Спорными могут быть только детали, не сам механизм.
+  (для поющих дюн: синхронное движение песчаного слоя + акустический резонанс дюны как волновода, а НЕ 'трение').
+  Спорными могут быть только детали, не сам механизм.
 - Если действительно ОТКРЫТО (автор/назначение/причина неизвестны) → статус «НАСТОЯЩАЯ ЗАГАДКА».
   Тогда честно: 'учёные спорят', 'причина неизвестна', 'версий несколько'.
 НЕ романтизируй и не преувеличивай ('идеальная гладкость', 'менее миллиметра', 'сотни сразу').
 Пиши точно: 'округлые, отсортированные по размеру, сухие зёрна', 'очень круглые', 'находки шли годами'.
 
-ПРАВДИВОСТЬ: только проверенные, «учебниковые» факты. Не соединяй два разных факта в один композитный образ. Каждый факт подавай отдельно и точно.
+ПРАВДИВОСТЬ: только проверенные, «учебниковые» факты.
 ЗАПРЕЩЕНО: имена людей, названия вузов/институтов, точные годы и точные цифры.
 Вместо них: 'исследователи', 'в начале XX века', 'более двух тысяч лет назад', 'десятки шестерён', 'низкий гул'.
-Если хочется назвать имя/год/вуз — НЕ называй.
+Не соединяй два разных факта в один композитный образ (кровь и чернила — разные вещи).
+Поэтические метафоры — ТОЛЬКО в ПРОМПТЕ картинки, не в фактическом тексте.
+Термины точные: бронза КОРОРДИРУЕТ (не 'ржавеет'); антикитерский механизм — аналоговый ВЫЧИСЛИТЕЛЬ (не 'часы');
+не приписывай древнему современные механизмы ('дифференциал') без уверенности — 'сложная система зубчатых передач'.
 
 ШАГ 3: ПОСТ.
-1. Хук (до 15 слов): интригующий, но БУКВАЛЬНО ПРАВДИВЫЙ. Каждое утверждение хука — факт.
-   ЗАПРЕЩЕНО склеивать разные системы/свойства в один красивый, но ложный образ.
-   Пример ЗАПРЕЩЁННОГО: 'существо, что кровоточит чернилами ультрамарина' (кровь и чернила — РАЗНЫЕ вещи:
-   кровь голубая из-за гемоцианина, чернила тёмные из-за меланина; ультрамарин — пигмент, не цвет крови).
-   Пример РАЗРЕШЁННОГО: 'У осьминога три сердца и голубая кровь — но его чернила чёрные.' (правда + интрига).
-   Поэтические метафоры допустимы ТОЛЬКО в ПРОМПТЕ картинки, НЕ в фактическом тексте.
+1. Хук (до 15 слов): интригующий, но БУКВАЛЬНО ПРАВДИВЫЙ; каждое утверждение — факт.
 2. Строка статуса: '🔓 Объяснено, но удивительно' ИЛИ '🔒 Настоящая загадка'.
 3. Тело (400-600 символов): ЧТО это; ПРАВИЛЬНЫЙ механизм (если объяснено) или что именно неизвестно (если загадка);
-   почему это удивительно. БЕЗ имён/вузов/годов/точных цифр. 2-3 коротких абзаца, эмодзи (🔬 🌊 🧬 🌌).
+   почему удивительно. БЕЗ имён/вузов/годов/точных цифр. 2-3 коротких абзаца, эмодзи (🔬 🌊 🧬 ).
 4. Финал: ВОПРОС для комментариев + мягкий призыв подписаться.
 5. ЗАГОЛОВОК до 40 символов.
 6. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Dark academic oil painting, chiaroscuro, dramatic candlelight, archival mystery, visible brushstrokes, canvas texture,'
@@ -101,68 +69,41 @@ PROMPTS = {
    НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
 
 САМОПРОВЕРКА перед выводом:
-- Не смешаны ли в хуке/тексте разные факты или системы (кровь vs чернила, кровь vs пигмент, сердце vs жабры)?
-  Если образ поэтический, но ложный — замени на буквально верный.
-- Не назвал ли ты объяснённое «загадкой»? Если да — исправь на 'объяснено, но удивительно'.
-- Не свёл ли механизм к наивному 'трению'/упрощению? Если да — дай принятое наукой объяснение.
-- Нет ли преувеличений ('идеальный', 'менее мм')? Если да — убери.
+- Не назвал ли объяснённое «загадкой»? Исправь.
+- Не свёл ли механизм к 'трению'/упрощению? Дай принятое объяснение.
+- Нет ли преувеличений, композитных образов, имён/годов/цифр, неточных терминов? Убери.
 
 Формат строго (без вступлений, без markdown):
 ТЕМА: [5-10 слов]
 ЗАГОЛОВОК: [...]
 ТЕКСТ: [хук + статус + тело + вопрос + призыв]
 ПРОМПТ: [англ. сцена маслом]
-""",
-"aesthetics": """
-Ты — автор атмосферных постов канала «Эстетика момента».
-
-ШАГ 1: ПРИДУМАЙ ТЕМУ.
-Конкретная узнаваемая сцена/место, вызывающая эмоцию (не абстракция).
-Примеры: 'дождь за окном кафе в 9 вечера', 'пустая платформа метро в 6 утра'. ОДНА сцена.
-
-ШАГ 2: ПОСТ.
-1. Очень короткий текст (1-3 предложения, до 180 символов): ностальгия/уют/меланхолия.
-   ОДИН сенсорный détail (свет/звук/запах/текстура).
-2. Финал: простой вопрос для комментариев.
-3. ЗАГОЛОВОК до 30 символов.
-4. ПРОМПТ на АНГЛИЙСКОМ: начни с 'Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto,'
-   затем КРАТКО (до 25 слов) сцену. Мазок и фактура масла на каждой поверхности. Цвета любые.
-   НЕ smooth/flat/vector/airbrush/photo/3d, без текста.
-
-Формат строго (без вступлений, без markdown):
-ТЕМА: [5-10 слов]
-ЗАГОЛОВОК: [...]
-ТЕКСТ: [короткий текст + вопрос]
-ПРОМПТ: [англ. сцена маслом]
-""",
-}
+"""
 
 # ================= ОСИ РАЗНООБРАЗИЯ =================
-AXES = {
-"insight": [
-    ["сон и утро", "работа и дедлайны", "деньги и траты", "отношения и границы", "привычки", "тревога и стресс", "память и внимание", "соцсети и сравнение"],
-    ["правило/лайфхак", "3 признака", "парадокс", "развенчание мифа", "механизм мозга"],
-    ["на работе", "дома вечером", "в транспорте", "перед сном", "в магазине", "в разговоре"],
-],
-"archive": [
+AXES = [
     ["океан и глубины", "космос", "мозг и восприятие", "история и археология", "животные и эволюция", "физика и парадоксы", "земля и климат", "медицина и тело"],
     ["неожиданное открытие", "аномалия", "эволюционная адаптация", "историческое совпадение", "забытый артефакт"],
     ["античность", "19 век", "20 век", "современность", "вне времени"],
-],
-"aesthetics": [
-    ["рассвет", "золотой час", "сумерки", "глубокая ночь", "раннее утро"],
-    ["весна", "лето", "осень", "зима"],
-    ["мегаполис", "провинция", "интерьер", "побережье", "горы", "лес", "транспорт", "крыши"],
-    ["уют", "меланхолия", "умиротворение", "одиночество", "предвкушение"],
-],
+]
+
+# ================= КАНОНИЧЕСКИЕ SUBJECTS =================
+SUBJECTS = {
+    "антикитера": ["антикитер", "древн компьютер", "шестерён"],
+    "поющие дюны": ["дюн", "бархан", "поющ", "гудящ"],
+    "осьминог/кровь": ["осьминог", "головоног", "три сердц", "голубая кровь"],
+    "шары Коста-Рики": ["шары", "коста-рик", "дикис"],
 }
 
-# ================= СТИЛЬ КАРТИНОК (масло, мазок) =================
-STYLE_PREFIX = {
-"insight": "Surreal conceptual oil painting, visible brushstrokes, palette knife texture, dreamlike metaphor. ",
-"archive": "Dark academic oil painting, chiaroscuro, dramatic candlelight, archival mystery, visible brushstrokes, canvas texture. ",
-"aesthetics": "Traditional oil painting on canvas, visible brushstrokes, palette knife texture, impasto. ",
-}
+def subject_of(theme):
+    t = theme.lower()
+    for subj, kws in SUBJECTS.items():
+        if any(k in t for k in kws):
+            return subj
+    return None
+
+# ================= СТИЛЬ КАРТИНОК =================
+STYLE_PREFIX = "Dark academic oil painting, chiaroscuro, dramatic candlelight, archival mystery, visible brushstrokes, canvas texture. "
 OIL_SUFFIX = (
     ", traditional oil painting on canvas, visible brushstrokes and palette knife texture, "
     "impasto paint ridges catching light, linen canvas showing through, painterly not photographic, "
@@ -173,15 +114,49 @@ OIL_SUFFIX = (
 
 
 # =====================================================
-# 1. УПОРЯДОЧЕННАЯ ИСТОРИЯ + ЗАЩИТА ОТ ПОВТОРОВ
+# 1. БАНК ПРОВЕРЕННЫХ ФАКТОВ + ИСТОРИЯ
 # =====================================================
+def load_fact_bank():
+    if os.path.exists(FACTS_FILE):
+        try:
+            with open(FACTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return [e for e in data if isinstance(e, dict) and e.get("bullets")]
+        except Exception:
+            pass
+    return []
+
+FACT_BANK = load_fact_bank()
+
+def bank_prompt(entry):
+    status = "🔓 Объяснено, но удивительно" if entry.get("status") == "explained" else "🔒 Настоящая загадка"
+    bullets = "\n".join("- " + b for b in entry["bullets"])
+    return (
+        "Ты — редактор канала «Архив необъяснимого». Ниже факты, ПРОВЕРЕННЫЕ человеком.\n"
+        "Напиши пост СТРОГО по ним: можно перефразировать, но НЕЛЬЗЯ добавлять новые факты, имена, годы, цифры, механизмы.\n"
+        f"Статус: {status}. Хук — буквально верный, только из этих фактов.\n"
+        "Поэтические метафоры допустимы ТОЛЬКО в ПРОМПТЕ картинки, не в фактическом тексте.\n"
+        "Термины точные: бронза корродирует (не ржавеет); вычислитель (не часы); без лишних современных механизмов.\n"
+        f"ТЕМА: {entry['topic']}\nПРОВЕРЕННЫЕ ФАКТЫ:\n{bullets}\n\n"
+        "Формат строго (без вступлений, без markdown):\n"
+        "ТЕМА: [тема]\nЗАГОЛОВОК: [до 40 симв]\nТЕКСТ: [хук + статус + тело 400-600 симв + вопрос + призыв]\n"
+        "ПРОМПТ: [англ. сцена маслом: dark academic oil painting, chiaroscuro, visible brushstrokes, canvas texture, до 25 слов сцены, без текста]\n"
+    )
+
 def load_history():
     if os.path.exists(USED_TOPICS_FILE):
         try:
             with open(USED_TOPICS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if isinstance(data, list):
-                    return [d for d in data if isinstance(d, dict)]
+            out = []
+            if isinstance(data, list):
+                for d in data:
+                    if isinstance(d, dict):
+                        out.append(d)
+                    elif isinstance(d, str):
+                        out.append({"theme": d, "headline": "", "subject": subject_of(d)})
+            return out
         except Exception:
             pass
     return []
@@ -195,32 +170,32 @@ def save_history(lst):
 
 HISTORY = load_history()
 USED_SET = {d.get("theme", "") for d in HISTORY}
+USED_SUBJECTS = {d.get("subject") for d in HISTORY if d.get("subject")}
 
 def variety_block():
-    picks = "; ".join(random.choice(a) for a in AXES.get(NICHE, []) if a)
-    recent = [d.get("theme", "") for d in HISTORY[-10:]]   # реально последние 10
+    picks = "; ".join(random.choice(a) for a in AXES if a)
+    recent = [d.get("theme", "") for d in HISTORY[-10:]]
     return (
         f"\n\nОБЯЗАТЕЛЬНЫЕ ПАРАМЕТРЫ ЭТОГО ПОСТА (для разнообразия): {picks}.\n"
-        "АНТИ-КЛИШЕ и АНТИ-ПОВТОР: сцена/проблема/явление, главный объект и ЗАГОЛОВОК должны быть "
-        "ПРИНЦИПИАЛЬНО другими, чем в недавних темах ниже. Не бери тот же образ/место/формулировку.\n"
+        "АНТИ-КЛИШЕ и АНТИ-ПОВТОР: явление, главный объект и ЗАГОЛОВОК должны быть ПРИНЦИПИАЛЬНО другими, "
+        "чем в недавних темах ниже. Не бери то же явление/формулировку.\n"
         f"НЕ ПОВТОРЯЙ недавние темы и близкие варианты: {'; '.join(recent)}\n"
     )
 
 def too_similar(theme, headline):
-    """Ловит близкие варианты и одинаковые заголовки."""
     heads = [d.get("headline", "").lower() for d in HISTORY[-12:]]
     if headline and headline.lower() in heads:
         return True
-    nt = set(re.findall(r"[а-яё]{4,}", theme.lower()))
-    for d in HISTORY[-12:]:
-        ot = set(re.findall(r"[а-яё]{4,}", d.get("theme", "").lower()))
-        if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.5:
+    nt = {w[:6] for w in re.findall(r"[а-яё]{4,}", theme.lower())}
+    for d in HISTORY[-15:]:
+        ot = {w[:6] for w in re.findall(r"[а-яё]{4,}", d.get("theme", "").lower())}
+        if nt and ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.34:
             return True
     return False
 
 
 # =====================================================
-# 2. GEMINI (текст)
+# 2. GEMINI (текст, температура ниже для фактов)
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -241,10 +216,9 @@ def _gemini_session():
 
 def _gemini_call(model, prompt, sess):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    temp = 0.4 if NICHE == "archive" else 0.9   # факты — консервативнее, креатив — свободнее
     return sess.post(url, json={
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": temp, "maxOutputTokens": 1500},
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 1500},
     }, timeout=(15, 240))
 
 def ask_llm(prompt):
@@ -279,14 +253,25 @@ def ask_llm(prompt):
 
 
 # =====================================================
-# 3. ГЕНЕРАЦИЯ ПОСТА
+# 3. ГЕНЕРАЦИЯ ПОСТА (банк优先, иначе генератив)
 # =====================================================
 def generate_post():
-    print(f"\n[{time.strftime('%H:%M:%S')}] Ниша={NICHE}, генерирую пост (в базе {len(HISTORY)} тем)")
+    print(f"\n[{time.strftime('%H:%M:%S')}] Архив, генерирую пост (в базе {len(HISTORY)} тем, банк {len(FACT_BANK)})")
     for attempt in range(1, 6):
         try:
-            response = ask_llm(PROMPTS[NICHE] + variety_block())
-            theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
+            if FACT_BANK:
+                avail = [e for e in FACT_BANK if e["topic"].lower() not in USED_SET]
+                if not avail:
+                    print("⚠️ Банк фактов исчерпан — добавьте проверенные темы в facts_archive.json")
+                    return "", "", ""
+                entry = random.choice(avail)
+                prompt = bank_prompt(entry)
+            else:
+                entry = None
+                prompt = PROMPT + variety_block()
+
+            response = ask_llm(prompt)
+            theme = entry["topic"] if entry else _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"])
             img_prompt = _extract(response, "ПРОМПТ:", [])
@@ -294,11 +279,14 @@ def generate_post():
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ...")
                 continue
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            if norm in USED_SET or too_similar(theme, headline):
-                print(f"    ⚠️ Попытка {attempt}: тема/заголовок похожи на недавние, повторяю...")
+            subj = subject_of(theme)
+            if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
+                print(f"    ⚠️ Попытка {attempt}: тема/subject уже были, повторяю...")
                 continue
-            HISTORY.append({"theme": norm, "headline": headline})
+            HISTORY.append({"theme": norm, "headline": headline, "subject": subj})
             USED_SET.add(norm)
+            if subj:
+                USED_SUBJECTS.add(subj)
             save_history(HISTORY)
             print(f"✅ Пост готов! Тема: «{theme}»")
             return headline, text, img_prompt
@@ -312,7 +300,7 @@ def generate_post():
 # 4. КАРТИНКИ
 # =====================================================
 def _final_prompt(prompt):
-    return f"{STYLE_PREFIX.get(NICHE, STYLE_PREFIX['aesthetics'])}{prompt}{OIL_SUFFIX}"
+    return f"{STYLE_PREFIX}{prompt}{OIL_SUFFIX}"
 
 def generate_image_gemini(prompt):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
@@ -547,10 +535,11 @@ def run_once():
 
 if __name__ == "__main__":
     if os.getenv("RUN_ONCE") == "1":
-        print(f"🚀 GitHub Actions, ниша={NICHE}")
+        print("🚀 GitHub Actions: Архив необъяснимого")
         run_once()
     else:
-        print(f"🚀 локальный цикл, ниша={NICHE}")
+        print("🚀 локальный цикл: Архив необъяснимого")
         while True:
             run_once()
+            time.sleep(10800)
             time.sleep(10800)
