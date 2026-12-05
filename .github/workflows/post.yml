@@ -1,4 +1,4 @@
-name: Insight Bot
+name: Archive Bot
 on:
   schedule:
     - cron: "15 */3 * * *"
