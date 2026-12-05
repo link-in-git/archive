@@ -33,7 +33,7 @@ IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ================= ПРИМЕРЫ ОТКРЫТЫХ ЗАГАДОК (НЕ ограничение, только вдохновение) =================
+# ================= ПРИМЕРЫ ОТКРЫТЫХ ЗАГАДОК (НЕ ограничение) =================
 OPEN_EXAMPLES = [
     "рукопись Войнича", "каменные шары Дикис", "линии Наска", "диск Феста", "ронгоронго",
     "линейное письмо А", "индская письменность", "тёмная материя", "тёмная энергия",
@@ -227,7 +227,7 @@ def too_similar(theme, headline):
 
 
 # =====================================================
-# 3. GEMINI (текст + ПОИСК для проверки фактов)
+# 3. GEMINI (текст + ПОИСК, откат без поиска)
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -246,25 +246,26 @@ def _gemini_session():
         sess.proxies = {"http": GEMINI_PROXY, "https": GEMINI_PROXY}
     return sess
 
-def _gemini_call(model, prompt, sess):
+def _gemini_call(model, prompt, sess, grounding=True):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": 1500},
-        "tools": [{"google_search": {}}],   # бот сам ищет и проверяет факты
     }
+    if grounding:
+        body["tools"] = [{"google_search": {}}]
     r = sess.post(url, json=body, timeout=(15, 240))
-    if r.status_code == 400:   # модель без поддержки поиска — повторяем без него
+    if grounding and r.status_code == 400:
         body.pop("tools", None)
         r = sess.post(url, json=body, timeout=(15, 240))
     return r
 
-def ask_llm(prompt):
+def ask_llm(prompt, grounding=True):
     sess = _gemini_session()
     for model in GEMINI_MODELS:
         for attempt in range(1, 3):
             try:
-                r = _gemini_call(model, prompt, sess)
+                r = _gemini_call(model, prompt, sess, grounding)
             except requests.exceptions.Timeout:
                 print(f"    ⚠️ {model}: таймаут, след. модель...")
                 break
@@ -283,7 +284,7 @@ def ask_llm(prompt):
             if not cands:
                 break
             parts = cands[0].get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts).strip()
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
             if text:
                 return text
             break
@@ -291,7 +292,7 @@ def ask_llm(prompt):
 
 
 # =====================================================
-# 4. ГЕНЕРАЦИЯ ПОСТА (свободный поиск, чередование статусов)
+# 4. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
 def generate_post():
     print(f"\n[{time.strftime('%H:%M:%S')}] Архив, генерирую (в базе {len(HISTORY)} тем)")
@@ -300,13 +301,13 @@ def generate_post():
                      "🔓 объяснено, но удивительно (механизм наукой понят)")
     for attempt in range(1, 6):
         try:
-            response = ask_llm(archive_prompt(status_target))
+            response = ask_llm(archive_prompt(status_target), grounding=(attempt <= 2))
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"])
             img_prompt = _extract(response, "ПРОМПТ:", [])
             if not theme or not text or not img_prompt:
-                print(f"    ⚠️ Попытка {attempt}: неполный ответ...")
+                print(f"    ⚠️ Попытка {attempt}: неполный ответ. Сырой: {response[:300]!r}")
                 continue
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
             subj = subject_of(theme)
