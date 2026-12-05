@@ -30,6 +30,7 @@ GEMINI_MODELS = [
 ]
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
+GROUNDING = os.getenv("GROUNDING", "1") == "1"   # 1 = бот ищет факты сам; 0 = только свои знания
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
@@ -125,24 +126,26 @@ OIL_SUFFIX = (
 
 
 # =====================================================
-# 0. ПРОМПТ (свободный поиск + статус)
+# 0. ПРОМПТ (свободный выбор + статус)
 # =====================================================
 def archive_prompt(status_target):
     examples = "; ".join(OPEN_EXAMPLES[:12])
     sparks = "; ".join(random.sample(SPARKS, 6))
+    search_line = ("У тебя ЕСТЬ доступ к поиску: используй его, чтобы НАЙТИ и ПРОВЕРИТЬ реальную информацию САМ.\n"
+                   if GROUNDING else
+                   "Опирайся на свои надёжные знания; утверждай только проверенное.\n")
     return (
-        "Ты — ведущий канала «Архив необъяснимого». У тебя ЕСТЬ доступ к поиску: используй его, чтобы "
-        "НАЙТИ и ПРОВЕРИТЬ реальную информацию САМ, без ограничений по спискам.\n"
+        "Ты — ведущий канала «Архив необъяснимого». " + search_line +
         f"СТАТУС ЭТОГО ПОСТА: {status_target}.\n"
-        "Если статус 🔒: найди РЕАЛЬНО существующий, документированный объект/явление, у которого до сих пор "
-        "НЕТ научного объяснения (или оно активно оспаривается). Подтверди поиском, что оно реально и что объяснения нет.\n"
-        "Если статус 🔓: найди реальное явление, механизм которого наука в целом поняла; дай ПРАВИЛЬНОЕ объяснение.\n"
+        "Если статус 🔒: выбери РЕАЛЬНО существующий, документированный объект/явление, у которого до сих пор "
+        "НЕТ научного объяснения (или оно активно оспаривается). Подтверди, что оно реально и что объяснения нет.\n"
+        "Если статус 🔓: выбери реальное явление, механизм которого наука в целом поняла; дай ПРАВИЛЬНОЕ объяснение.\n"
         "Списки и примеры в коде — ЛИШЬ примеры, НЕ ограничение. Выбирай ЛЮБУЮ тему в пределах тематики канала, "
         "в т.ч. редкую, вне списков. Каждый пост — новая тема. Не повторяй уже опубликованное.\n"
         f"Примеры открытых загадок (НЕ ограничение): {examples}.\n"
         f"Искры-области (НЕ ограничение): {sparks}.\n"
-        "ПРАВДИВОСТЬ: утверждай только то, что подтверждается поиском/надёжными знаниями. НЕ выдумывай. "
-        "БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. НЕ преувеличивай. Не смешивай разные факты в один образ.\n"
+        "ПРАВДИВОСТЬ: НЕ выдумывай. БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. "
+        "НЕ преувеличивай. Не смешивай разные факты в один образ.\n"
         "ПОСТ: хук отдельной строкой; строка статуса отдельной строкой ('🔒 Настоящая загадка' или '🔓 Объяснено, но удивительно'); "
         "тело 400-600 симв, 2-3 абзаца через пустую строку, эмодзи в начале абзаца; финал вопрос + мягкий призыв подписаться; "
         "ЗАГОЛОВОК до 40 символов; ПРОМПТ на АНГЛИЙСКОМ: начни с 'Dark academic oil painting, chiaroscuro, dramatic candlelight, "
@@ -227,7 +230,7 @@ def too_similar(theme, headline):
 
 
 # =====================================================
-# 3. GEMINI (текст + ПОИСК, откат без поиска)
+# 3. GEMINI (текст; поиск с немедленным откатом)
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -246,7 +249,7 @@ def _gemini_session():
         sess.proxies = {"http": GEMINI_PROXY, "https": GEMINI_PROXY}
     return sess
 
-def _gemini_call(model, prompt, sess, grounding=True):
+def _gemini_call(model, prompt, sess, grounding):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -260,7 +263,7 @@ def _gemini_call(model, prompt, sess, grounding=True):
         r = sess.post(url, json=body, timeout=(15, 240))
     return r
 
-def ask_llm(prompt, grounding=True):
+def _ask_once(prompt, grounding):
     sess = _gemini_session()
     for model in GEMINI_MODELS:
         for attempt in range(1, 3):
@@ -288,7 +291,15 @@ def ask_llm(prompt, grounding=True):
             if text:
                 return text
             break
-    raise RuntimeError("Ни одна модель Gemini не ответила")
+    return ""
+
+def ask_llm(prompt):
+    if GROUNDING:
+        text = _ask_once(prompt, True)
+        if text and "ТЕМА:" in text:
+            return text
+        print("    ⚠️ Поиск вернул сломанный формат — повторяю БЕЗ поиска...")
+    return _ask_once(prompt, False)
 
 
 # =====================================================
@@ -301,7 +312,7 @@ def generate_post():
                      "🔓 объяснено, но удивительно (механизм наукой понят)")
     for attempt in range(1, 6):
         try:
-            response = ask_llm(archive_prompt(status_target), grounding=(attempt <= 2))
+            response = ask_llm(archive_prompt(status_target))
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"])
