@@ -30,11 +30,11 @@ GEMINI_MODELS = [
 ]
 GEMINI_IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
 IMAGE_ENGINE = os.getenv("IMAGE_ENGINE", "gemini")
-GROUNDING = os.getenv("GROUNDING", "1") == "1"   # 1 = бот ищет факты сам; 0 = только свои знания
+GROUNDING = os.getenv("GROUNDING", "1") == "1"
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ================= ПРИМЕРЫ ОТКРЫТЫХ ЗАГАДОК (НЕ ограничение) =================
+# ================= ПРИМЕРЫ (НЕ ограничение) =================
 OPEN_EXAMPLES = [
     "рукопись Войнича", "каменные шары Дикис", "линии Наска", "диск Феста", "ронгоронго",
     "линейное письмо А", "индская письменность", "тёмная материя", "тёмная энергия",
@@ -53,12 +53,11 @@ SPARKS = [
     "симбиоз и паразитизм", "регенерация", "навигация и миграции", "биолюминесценция", "криптобиоз",
 ]
 
-# ================= SUBJECTS (фильтр повторов) =================
 SUBJECTS = {
     "антикитера": ["антикитер", "древн компьютер", "шестерён"],
     "поющие дюны": ["дюн", "бархан", "поющ", "гудящ"],
     "осьминог/кровь": ["осьминог", "головоног", "три сердц", "голубая кровь"],
-    "шары Коста-Рики": ["шары", "коста-рик", "дикис"],
+    "шары Коста-Рики": ["шары", "коста-рик", "дикис", "сферы"],
     "рукопись Войнича": ["войнич"],
     "бермудский треугольник": ["бермуд"],
     "стоунхендж": ["стоунхендж"],
@@ -126,7 +125,7 @@ OIL_SUFFIX = (
 
 
 # =====================================================
-# 0. ПРОМПТ (свободный выбор + статус)
+# 0. ПРОМПТ
 # =====================================================
 def archive_prompt(status_target):
     examples = "; ".join(OPEN_EXAMPLES[:12])
@@ -138,10 +137,10 @@ def archive_prompt(status_target):
         "Ты — ведущий канала «Архив необъяснимого». " + search_line +
         f"СТАТУС ЭТОГО ПОСТА: {status_target}.\n"
         "Если статус 🔒: выбери РЕАЛЬНО существующий, документированный объект/явление, у которого до сих пор "
-        "НЕТ научного объяснения (или оно активно оспаривается). Подтверди, что оно реально и что объяснения нет.\n"
+        "НЕТ научного объяснения (или оно активно оспаривается).\n"
         "Если статус 🔓: выбери реальное явление, механизм которого наука в целом поняла; дай ПРАВИЛЬНОЕ объяснение.\n"
-        "Списки и примеры в коде — ЛИШЬ примеры, НЕ ограничение. Выбирай ЛЮБУЮ тему в пределах тематики канала, "
-        "в т.ч. редкую, вне списков. Каждый пост — новая тема. Не повторяй уже опубликованное.\n"
+        "Списки и примеры — ЛИШЬ примеры, НЕ ограничение. Выбирай ЛЮБУЮ тему в пределах тематики канала, "
+        "в т.ч. редкую, вне списков. Каждый пост — НОВАЯ тема, не повторяй уже опубликованное и их перефразы.\n"
         f"Примеры открытых загадок (НЕ ограничение): {examples}.\n"
         f"Искры-области (НЕ ограничение): {sparks}.\n"
         "ПРАВДИВОСТЬ: НЕ выдумывай. БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. "
@@ -176,8 +175,14 @@ def format_post(text):
 
 
 # =====================================================
-# 2. ИСТОРИЯ + ДЕДУП
+# 2. ИСТОРИЯ + ОТПЕЧАТКИ + ДЕДУП
 # =====================================================
+def _stem_tokens(s):
+    return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
+
+def _fp_of(theme, headline, text=""):
+    return sorted(_stem_tokens(f"{theme} {headline} {text[:400]}"))
+
 def load_history():
     if os.path.exists(USED_TOPICS_FILE):
         try:
@@ -187,9 +192,12 @@ def load_history():
             if isinstance(data, list):
                 for d in data:
                     if isinstance(d, dict):
+                        if not d.get("fp"):
+                            d["fp"] = _fp_of(d.get("theme", ""), d.get("headline", ""))
                         out.append(d)
                     elif isinstance(d, str):
-                        out.append({"theme": d, "headline": "", "subject": subject_of(d)})
+                        out.append({"theme": d, "headline": "", "subject": subject_of(d),
+                                    "fp": _fp_of(d, "")})
             return out
         except Exception:
             pass
@@ -206,31 +214,29 @@ HISTORY = load_history()
 USED_SET = {d.get("theme", "") for d in HISTORY}
 USED_SUBJECTS = {d.get("subject") for d in HISTORY if d.get("subject")}
 
-def _stem_tokens(s):
-    return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
-
 def too_similar(theme, headline):
     if headline and headline.lower() in [d.get("headline", "").lower() for d in HISTORY]:
         return True
-    nt = _stem_tokens(theme)
+    nt = _stem_tokens(theme + " " + headline)
+    nt_theme = _stem_tokens(theme)
     if not nt:
         return False
     for d in HISTORY:
-        ot = _stem_tokens(d.get("theme", ""))
-        if ot:
-            thr = 0.60 if min(len(nt), len(ot)) <= 3 else 0.35
-            if len(nt & ot) / len(nt | ot) >= thr:
-                return True
-        oh = _stem_tokens(d.get("headline", ""))
-        if oh:
-            thr = 0.60 if min(len(nt), len(oh)) <= 3 else 0.40
-            if len(nt & oh) / len(nt | oh) >= thr:
+        ot = set(d.get("fp") or [])
+        if not ot:
+            ot = _stem_tokens(d.get("theme", "") + " " + d.get("headline", ""))
+        if ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.6:
+            return True
+        ot2 = _stem_tokens(d.get("theme", ""))
+        if ot2 and nt_theme:
+            thr = 0.60 if min(len(nt_theme), len(ot2)) <= 3 else 0.35
+            if len(nt_theme & ot2) / len(nt_theme | ot2) >= thr:
                 return True
     return False
 
 
 # =====================================================
-# 3. GEMINI (текст; поиск с немедленным откатом)
+# 3. GEMINI
 # =====================================================
 def _extract(response, marker, next_markers):
     i = response.find(marker)
@@ -323,9 +329,10 @@ def generate_post():
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
             subj = subject_of(theme)
             if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
-                print(f"    ⚠️ Попытка {attempt}: повтор, повторяю...")
+                print(f"    ⚠️ Попытка {attempt}: повтор/перефраз, повторяю...")
                 continue
-            HISTORY.append({"theme": norm, "headline": headline, "subject": subj})
+            fp = _fp_of(theme, headline, text)
+            HISTORY.append({"theme": norm, "headline": headline, "subject": subj, "fp": fp})
             USED_SET.add(norm)
             if subj:
                 USED_SUBJECTS.add(subj)
