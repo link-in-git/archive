@@ -7,6 +7,7 @@ import io
 import json
 import re
 import textwrap
+import unicodedata
 from PIL import Image, ImageDraw, ImageFont
 
 # ================= НАСТРОЙКИ =================
@@ -34,7 +35,8 @@ GROUNDING = os.getenv("GROUNDING", "1") == "1"
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-# ================= ПРИМЕРЫ (НЕ ограничение) =================
+GARBLE_RE = re.compile(r"[̀-ͯᴀ-퟿​-‏﻿­⁠]")
+
 OPEN_EXAMPLES = [
     "рукопись Войнича", "каменные шары Дикис", "линии Наска", "диск Феста", "ронгоронго",
     "линейное письмо А", "индская письменность", "тёмная материя", "тёмная энергия",
@@ -105,6 +107,7 @@ SUBJECTS = {
     "багдадская батарея": ["багдад", "батаре"],
     "диск Феста": ["фест", "диск фест"],
     "rongorongo": ["ронгоронго", "пасхи письмен"],
+    "индская письменность": ["инд", "харапп", "печати"],
 }
 
 def subject_of(theme):
@@ -145,6 +148,8 @@ def archive_prompt(status_target):
         f"Искры-области (НЕ ограничение): {sparks}.\n"
         "ПРАВДИВОСТЬ: НЕ выдумывай. БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. "
         "НЕ преувеличивай. Не смешивай разные факты в один образ.\n"
+        "ТЕКСТ: пиши чистым русским языком, обычными словами, БЕЗ спецсимволов, без искажённых/склеенных слов, "
+        "без опечаток, без надстрочных/подстрочных знаков и невидимых символов.\n"
         "ПОСТ: хук отдельной строкой; строка статуса отдельной строкой ('🔒 Настоящая загадка' или '🔓 Объяснено, но удивительно'); "
         "тело 400-600 симв, 2-3 абзаца через пустую строку, эмодзи в начале абзаца; финал вопрос + мягкий призыв подписаться; "
         "ЗАГОЛОВОК до 40 символов; ПРОМПТ на АНГЛИЙСКОМ: начни с 'Dark academic oil painting, chiaroscuro, dramatic candlelight, "
@@ -155,15 +160,19 @@ def archive_prompt(status_target):
 
 
 # =====================================================
-# 1. ОЧИСТКА + ФОРМАТИРОВАНИЕ
+# 1. ОЧИСТКА + САНИТАР ТЕКСТА
 # =====================================================
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
+    s = unicodedata.normalize("NFKC", s)
+    s = "".join(ch for ch in s
+                if unicodedata.category(ch) not in ("Mn", "Cf", "Co")
+                and not (0x1D00 <= ord(ch) <= 0x1D7F))
     return "\n".join(ln.strip() for ln in s.split("\n")).strip()
 
 def format_post(text):
     text = re.sub(r"\s*(🔓|🔒)\s*", r"\n\1 ", text)
-    text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF\u2600-\u27BF])", r"\n\1", text)
+    text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF☀-])", r"\n\1", text)
     lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
     blocks = []
     for ln in lines:
@@ -214,6 +223,9 @@ HISTORY = load_history()
 USED_SET = {d.get("theme", "") for d in HISTORY}
 USED_SUBJECTS = {d.get("subject") for d in HISTORY if d.get("subject")}
 
+def _contain(a, b):
+    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
 def too_similar(theme, headline):
     if headline and headline.lower() in [d.get("headline", "").lower() for d in HISTORY]:
         return True
@@ -223,9 +235,7 @@ def too_similar(theme, headline):
         return False
     for d in HISTORY:
         ot = set(d.get("fp") or [])
-        if not ot:
-            ot = _stem_tokens(d.get("theme", "") + " " + d.get("headline", ""))
-        if ot and len(nt & ot) / min(len(nt), len(ot)) >= 0.6:
+        if _contain(nt, ot) >= 0.6:
             return True
         ot2 = _stem_tokens(d.get("theme", ""))
         if ot2 and nt_theme:
@@ -238,7 +248,7 @@ def too_similar(theme, headline):
 # =====================================================
 # 3. GEMINI
 # =====================================================
-def _extract(response, marker, next_markers):
+def _extract(response, marker, next_markers, clean=True):
     i = response.find(marker)
     if i == -1:
         return ""
@@ -246,7 +256,8 @@ def _extract(response, marker, next_markers):
     ends = [response.find(m, start) for m in next_markers]
     ends = [e for e in ends if e != -1]
     end = min(ends) if ends else len(response)
-    return _clean(response[start:end])
+    seg = response[start:end]
+    return _clean(seg) if clean else seg.strip()
 
 def _gemini_session():
     sess = requests.Session()
@@ -319,9 +330,13 @@ def generate_post():
     for attempt in range(1, 6):
         try:
             response = ask_llm(archive_prompt(status_target))
+            raw_text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"], clean=False)
+            if GARBLE_RE.search(raw_text):
+                print(f"    ⚠️ Попытка {attempt}: искажённые символы в тексте, перегенерирую...")
+                continue
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
-            text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"])
+            text = _clean(raw_text)
             img_prompt = _extract(response, "ПРОМПТ:", [])
             if not theme or not text or not img_prompt:
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ. Сырой: {response[:300]!r}")
