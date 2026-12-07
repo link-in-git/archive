@@ -35,7 +35,7 @@ GROUNDING = os.getenv("GROUNDING", "1") == "1"
 USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
-GARBLE_RE = re.compile(r"[̀-ͯᴀ-퟿​-‏﻿­⁠]")
+GARBLE_RE = re.compile(r"[̀-ͯᴀ-퟿​-‏﻿­]")
 
 OPEN_EXAMPLES = [
     "рукопись Войнича", "каменные шары Дикис", "линии Наска", "диск Феста", "ронгоронго",
@@ -108,6 +108,8 @@ SUBJECTS = {
     "диск Феста": ["фест", "диск фест"],
     "rongorongo": ["ронгоронго", "пасхи письмен"],
     "индская письменность": ["инд", "харапп", "печати"],
+    "сиамские кошки": ["сиамск", "кошк", "окрас", "пигмент"],
+    "гул Земли": ["гул", "таосск", "низкочастотн"],
 }
 
 def subject_of(theme):
@@ -148,19 +150,31 @@ def archive_prompt(status_target):
         f"Искры-области (НЕ ограничение): {sparks}.\n"
         "ПРАВДИВОСТЬ: НЕ выдумывай. БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. "
         "НЕ преувеличивай. Не смешивай разные факты в один образ.\n"
-        "ТЕКСТ: пиши чистым русским языком, обычными словами, БЕЗ спецсимволов, без искажённых/склеенных слов, "
-        "без опечаток, без надстрочных/подстрочных знаков и невидимых символов.\n"
+        "ОРФОГРАФИЯ: перед выводом проверь КАЖДОЕ слово заголовка и текста — никаких опечаток. "
+        "Только реальные русские слова в правильной форме; без транслитераций английских слов и неологизмов. "
+        "Пример: правильно 'Гул планеты', НЕ 'Гуд планеты'.\n"
+        "ТЕКСТ: внутри абзаца НЕ делай переносов строк и НЕ разрывай слова; абзацы разделяй только пустой строкой.\n"
         "ПОСТ: хук отдельной строкой; строка статуса отдельной строкой ('🔒 Настоящая загадка' или '🔓 Объяснено, но удивительно'); "
         "тело 400-600 симв, 2-3 абзаца через пустую строку, эмодзи в начале абзаца; финал вопрос + мягкий призыв подписаться; "
-        "ЗАГОЛОВОК до 40 символов; ПРОМПТ на АНГЛИЙСКОМ: начни с 'Dark academic oil painting, chiaroscuro, dramatic candlelight, "
+        "ЗАГОЛОВОК до 40 символов, естественная русская фраза без опечаток; "
+        "ПРОМПТ на АНГЛИЙСКОМ: начни с 'Dark academic oil painting, chiaroscuro, dramatic candlelight, "
         "archival mystery, visible brushstrokes, canvas texture,' затем до 25 слов сцены, без текста.\n"
         "Формат строго (без markdown, без звёздочек и решёток):\n"
         "ТЕМА: [5-10 слов]\nЗАГОЛОВОК: [...]\nТЕКСТ: [хук + статус + тело + вопрос + призыв]\nПРОМПТ: [...]\n"
     )
 
+PROOFREAD_PROMPT = """
+Ты — корректор. Тема: {theme}
+Заголовок: {headline}
+Исправь ВСЕ опечатки и орфографические ошибки: каждое слово должно быть реальным русским словом в правильной форме
+(пример: 'Гуд' → 'Гул'). Сохрани смысл и длину до 40 символов.
+Если ошибок нет — верни заголовок БЕЗ изменений.
+Верни ТОЛЬКО одну строку заголовка, без кавычек и пояснений.
+"""
+
 
 # =====================================================
-# 1. ОЧИСТКА + САНИТАР ТЕКСТА
+# 1. ОЧИСТКА + ФОРМАТИРОВАНИЕ
 # =====================================================
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
@@ -172,6 +186,14 @@ def _clean(s):
 
 def format_post(text):
     text = re.sub(r"\s*(🔓|🔒)\s*", r"\n\1 ", text)
+    paras = re.split(r"\n\s*\n", text)
+    merged = []
+    for p in paras:
+        p = re.sub(r"([а-яёa-z])-\s*\n\s*([а-яёa-z])", r"\1-\2", p, flags=re.I)
+        p = re.sub(r"([а-яёa-z])\s*\n\s*-([а-яёa-z])", r"\1-\2", p, flags=re.I)
+        p = re.sub(r"\s*\n\s*", " ", p)
+        merged.append(p.strip())
+    text = "\n\n".join(merged)
     text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF☀-])", r"\n\1", text)
     lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
     blocks = []
@@ -266,11 +288,11 @@ def _gemini_session():
         sess.proxies = {"http": GEMINI_PROXY, "https": GEMINI_PROXY}
     return sess
 
-def _gemini_call(model, prompt, sess, grounding):
+def _gemini_call(model, prompt, sess, grounding, temp=0.4):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 1500},
+        "generationConfig": {"temperature": temp, "maxOutputTokens": 1500},
     }
     if grounding:
         body["tools"] = [{"google_search": {}}]
@@ -280,12 +302,12 @@ def _gemini_call(model, prompt, sess, grounding):
         r = sess.post(url, json=body, timeout=(15, 240))
     return r
 
-def _ask_once(prompt, grounding):
+def _ask_once(prompt, grounding, temp=0.4):
     sess = _gemini_session()
     for model in GEMINI_MODELS:
         for attempt in range(1, 3):
             try:
-                r = _gemini_call(model, prompt, sess, grounding)
+                r = _gemini_call(model, prompt, sess, grounding, temp)
             except requests.exceptions.Timeout:
                 print(f"    ⚠️ {model}: таймаут, след. модель...")
                 break
@@ -310,13 +332,31 @@ def _ask_once(prompt, grounding):
             break
     return ""
 
-def ask_llm(prompt):
-    if GROUNDING:
-        text = _ask_once(prompt, True)
+def ask_llm(prompt, grounding=None, temp=0.4):
+    if grounding is None:
+        grounding = GROUNDING
+    if grounding:
+        text = _ask_once(prompt, True, temp)
         if text and "ТЕМА:" in text:
             return text
         print("    ⚠️ Поиск вернул сломанный формат — повторяю БЕЗ поиска...")
-    return _ask_once(prompt, False)
+    return _ask_once(prompt, False, temp)
+
+def proofread_headline(theme, headline):
+    cur = headline
+    for _ in range(2):
+        try:
+            out = _clean(_ask_once(PROOFREAD_PROMPT.format(theme=theme, headline=cur), False, 0.2))
+            out = out.split("\n")[0].strip().strip('"«»')
+            if not out or len(out) > 45:
+                break
+            if out == cur:
+                return cur
+            cur = out
+        except Exception as e:
+            print(f"    ⚠️ Корректор не ответил: {e}")
+            break
+    return cur
 
 
 # =====================================================
@@ -332,7 +372,7 @@ def generate_post():
             response = ask_llm(archive_prompt(status_target))
             raw_text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"], clean=False)
             if GARBLE_RE.search(raw_text):
-                print(f"    ⚠️ Попытка {attempt}: искажённые символы в тексте, перегенерирую...")
+                print(f"    ⚠️ Попытка {attempt}: искажённые символы, перегенерирую...")
                 continue
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
@@ -341,6 +381,7 @@ def generate_post():
             if not theme or not text or not img_prompt:
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ. Сырой: {response[:300]!r}")
                 continue
+            headline = proofread_headline(theme, headline)
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
             subj = subject_of(theme)
             if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
@@ -352,7 +393,7 @@ def generate_post():
             if subj:
                 USED_SUBJECTS.add(subj)
             save_history(HISTORY)
-            print(f"✅ Пост готов! Тема: «{theme}»")
+            print(f"✅ Пост готов! Тема: «{theme}» / Заголовок: «{headline}»")
             return headline, text, img_prompt
         except Exception as e:
             print(f"❌ Ошибка ИИ (попытка {attempt}): {e}")
