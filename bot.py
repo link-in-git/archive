@@ -112,8 +112,8 @@ SUBJECTS = {
     "гул Земли": ["гул", "таосск", "низкочастотн"],
 }
 
-def subject_of(theme):
-    t = theme.lower()
+def subject_of(theme, headline=""):
+    t = (theme + " " + headline).lower()
     for subj, kws in SUBJECTS.items():
         if any(k in t for k in kws):
             return subj
@@ -151,7 +151,7 @@ def archive_prompt(status_target):
         "ПРАВДИВОСТЬ: НЕ выдумывай. БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. "
         "НЕ преувеличивай. Не смешивай разные факты в один образ.\n"
         "ОРФОГРАФИЯ: перед выводом проверь КАЖДОЕ слово заголовка и текста — никаких опечаток. "
-        "Только реальные русские слова в правильной форме; без транслитераций английских слов и неологизмов. "
+        "Только реальные русские слова в правильной форме; без транслитераций и неологизмов. "
         "Пример: правильно 'Гул планеты', НЕ 'Гуд планеты'.\n"
         "ТЕКСТ: внутри абзаца НЕ делай переносов строк и НЕ разрывай слова; абзацы разделяй только пустой строкой.\n"
         "ПОСТ: хук отдельной строкой; строка статуса отдельной строкой ('🔒 Настоящая загадка' или '🔓 Объяснено, но удивительно'); "
@@ -206,7 +206,7 @@ def format_post(text):
 
 
 # =====================================================
-# 2. ИСТОРИЯ + ОТПЕЧАТКИ + ДЕДУП
+# 2. ИСТОРИЯ + ОТПЕЧАТКИ + ДЕДУП (тема+заголовок)
 # =====================================================
 def _stem_tokens(s):
     return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
@@ -225,6 +225,8 @@ def load_history():
                     if isinstance(d, dict):
                         if not d.get("fp"):
                             d["fp"] = _fp_of(d.get("theme", ""), d.get("headline", ""))
+                        if not d.get("subject"):
+                            d["subject"] = subject_of(d.get("theme", ""), d.get("headline", ""))
                         out.append(d)
                     elif isinstance(d, str):
                         out.append({"theme": d, "headline": "", "subject": subject_of(d),
@@ -252,12 +254,16 @@ def too_similar(theme, headline):
     if headline and headline.lower() in [d.get("headline", "").lower() for d in HISTORY]:
         return True
     nt = _stem_tokens(theme + " " + headline)
+    nh = _stem_tokens(headline)
     nt_theme = _stem_tokens(theme)
     if not nt:
         return False
     for d in HISTORY:
         ot = set(d.get("fp") or [])
         if _contain(nt, ot) >= 0.6:
+            return True
+        oh = _stem_tokens(d.get("headline", ""))
+        if nh and oh and _contain(nh, oh) >= 0.5:
             return True
         ot2 = _stem_tokens(d.get("theme", ""))
         if ot2 and nt_theme:
@@ -383,7 +389,7 @@ def generate_post():
                 continue
             headline = proofread_headline(theme, headline)
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            subj = subject_of(theme)
+            subj = subject_of(theme, headline)
             if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
                 print(f"    ⚠️ Попытка {attempt}: повтор/перефраз, повторяю...")
                 continue
