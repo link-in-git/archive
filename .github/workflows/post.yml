@@ -32,10 +32,18 @@ jobs:
       - run: pip install requests pillow
       - run: python bot.py
       - name: Save history
+        if: always()
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config --global user.email "bot@local"
           git config --global user.name "bot"
           git add used_topics.json || true
-          git diff --quiet && git diff --staged --quiet || (git commit -m "history" && git push)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          if git diff --staged --quiet; then
+            echo "История не изменилась"
+          else
+            git commit -m "history" || true
+            git pull --rebase origin "${{ github.ref_name }}" || true
+            git push origin HEAD:"${{ github.ref_name }}" || true
+          fi
