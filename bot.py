@@ -179,6 +179,11 @@ PROOFREAD_PROMPT = """
 # =====================================================
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
+    # юникодные переносы строк -> обычные
+    s = s.replace(" ", "\n").replace(" ", "\n")
+    # настоящие дефисы-варианты -> ASCII '-' (тире — и – НЕ трогаем, это пунктуация)
+    for h in ("‐", "‑", "‒", "﹘", "﹣", "－", "­"):
+        s = s.replace(h, "-")
     s = unicodedata.normalize("NFKC", s)
     s = "".join(ch for ch in s
                 if unicodedata.category(ch) not in ("Mn", "Cf", "Co")
