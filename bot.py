@@ -177,11 +177,12 @@ PROOFREAD_PROMPT = """
 # =====================================================
 # 1. ОЧИСТКА + ФОРМАТИРОВАНИЕ (сшивка через пустые строки)
 # =====================================================
+HYP = r"[-‐‑‒﹘﹣－]"
+NL = r"(?:\r\n|\n| | ||)+"
+
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
-    # юникодные переносы строк -> обычные
-    s = s.replace(" ", "\n").replace(" ", "\n")
-    # настоящие дефисы-варианты -> ASCII '-' (тире — и – НЕ трогаем, это пунктуация)
+    s = s.replace(" ", "\n").replace(" ", "\n").replace("\r\n", "\n").replace("\r", "\n")
     for h in ("‐", "‑", "‒", "﹘", "﹣", "－", "­"):
         s = s.replace(h, "-")
     s = unicodedata.normalize("NFKC", s)
@@ -191,29 +192,13 @@ def _clean(s):
     return "\n".join(ln.strip() for ln in s.split("\n")).strip()
 
 def format_post(text):
-    # статус на отдельную строку
     text = re.sub(r"\s*(🔓|🔒)\s*", r"\n\1 ", text)
-    # 1) сшиваем дефисные разрывы через ЛЮБЫЕ переносы, включая пустые строки
-    text = re.sub(r"([а-яёa-z])-\s*\n+\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
-    text = re.sub(r"([а-яёa-z])\s*\n+\s*-([а-яёa-z])", r"\1-\2", text, flags=re.I)
-    # 2) склеиваем мягкие переносы внутри абзацев
+    # сшиваем дефисные разрывы (ASCII и юникодные дефисы) через ЛЮБЫЕ переносы, включая пустые строки
+    text = re.sub(r"([а-яёa-z])" + HYP + r"\s*" + NL + r"\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
+    text = re.sub(r"([а-яёa-z])\s*" + NL + r"\s*" + HYP + r"([а-яёa-z])", r"\1-\2", text, flags=re.I)
     paras = re.split(r"\n\s*\n", text)
-    merged = []
-    for p in paras:
-        p = re.sub(r"\s*\n\s*", " ", p).strip()
-        if p:
-            merged.append(p)
-    # 3) соединяем короткие оборванные абзацы с продолжением
-    out = []
-    for p in merged:
-        if (out and len(out[-1]) < 25
-                and not out[-1].endswith((".", "!", "?", "…"))
-                and (p.startswith("-") or p[:1].islower())):
-            out[-1] = (out[-1] + p) if p.startswith("-") else (out[-1] + " " + p)
-        else:
-            out.append(p)
-    text = "\n\n".join(out)
-    # эмодзи-якоря на отдельные строки
+    merged = [re.sub(r"\s*\n\s*", " ", p).strip() for p in paras]
+    text = "\n\n".join(p for p in merged if p)
     text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF☀-])", r"\n\1", text)
     lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
     blocks = []
