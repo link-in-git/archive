@@ -85,7 +85,7 @@ SUBJECTS = {
     "шаровая молния": ["шаров молн"],
     "спрайты/эльфы": ["спрайт", "эльф", "молн ввыс"],
     "зелёный луч": ["зелён луч"],
-    "миражи": ["мирадж", "фата-моргана"],
+    "миражи": ["мираж", "фата-моргана"],
     "гало": ["гало", "солнечн столб"],
     "полярное сияние": ["сияни", "аврора"],
     "болотные огни": ["болотн огн", "блуждающ огн"],
@@ -181,6 +181,14 @@ LINE_SEPS = ("\u2028", "\u2029", "\u000b", "\u000c")
 HYPHEN_VARIANTS = ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
                    "\ufe58", "\ufe63", "\uff0d", "\u00ad")
 
+# Расширенный диапазон эмодзи (включая 🧬, 🦠, 📌, 🔒, 🔓 и т.д.)
+EMOJI_CHARS = (
+    r"\U0001F000-\U0001FAFF"
+    r"\u2600-\u27BF"
+    r"\u2300-\u23FF"
+    r"\u2B00-\u2BFF"
+)
+
 def _clean(s):
     s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
     for ls in LINE_SEPS:
@@ -205,45 +213,50 @@ def format_post(text):
     for h in HYPHEN_VARIANTS:
         if h:
             text = text.replace(h, "-")
-    text = re.sub(r"\s*(🔓|🔒)\s*", r"\n\1 ", text)
 
-    # страховка: сшиваем реальные дефисные разрывы через любые переносы
+    # 1. Статус 🔓/🔒 ВСЕГДА на отдельном абзаце, не съедаем переносы вокруг
+    text = re.sub(r"[ \t]*(🔓|🔒)[ \t]*", r"\n\n\1 ", text)
+
+    # 2. Страховка: сшиваем реальные дефисные разрывы через любые переносы
     text = re.sub(r"([а-яёa-z,;:])-\s*\n+\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
     text = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-([а-яёa-z])", r"\1-\2", text, flags=re.I)
 
+    # 3. Любой эмодзи в тексте — всегда с нового абзаца (\n\n)
+    text = re.sub(rf"[ \t]*(?<!\n)([{EMOJI_CHARS}])", r"\n\n\1", text)
+    text = re.sub(rf"\n+[ \t]*([{EMOJI_CHARS}])", r"\n\n\1", text)
+
+    # 4. Разбиваем на абзацы
     paras = re.split(r"\n\s*\n", text)
     merged = [re.sub(r"\s*\n\s*", " ", p).strip() for p in paras]
     merged = [p for p in merged if p]
 
+    # 5. Склеиваем только явные обрывы предложений (строчная буква + нет точки в конце)
     out = []
     for p in merged:
-        if out and (p.startswith("-")
-                    or (p[:1].islower() and not out[-1].endswith((".", "!", "?", "…", ":")))):
+        if not out:
+            out.append(p)
+            continue
+        # НЕ склеиваем, если абзац начинается с эмодзи/статуса
+        if re.match(rf"^([{EMOJI_CHARS}]|🔓|🔒)", p):
+            out.append(p)
+        elif p.startswith("-") or (
+            p[:1].islower()
+            and not out[-1].endswith((".", "!", "?", "…", ":"))
+        ):
             out[-1] = (out[-1] + p) if p.startswith("-") else (out[-1] + " " + p)
         else:
             out.append(p)
+
     text = "\n\n".join(out)
 
-    # внутрисловные дефисы -> НЕразрывный U+2011 (ВК/ТГ не переносят по нему строку)
+    # 6. Внутрисловные дефисы -> неразрывный U+2011
     text = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "\u2011", text, flags=re.I)
 
-    # эмодзи-якоря: класс ТОЛЬКО эмодзи (без дефиса внутри!)
-    text = re.sub(r"(?<!\n)([\U0001F300-\U0001FAFF\u2600])", r"\n\1", text)
+    # 7. Если после 📌 идёт вопрос — оставляем его на следующей строке (без пустой строки)
+    text = re.sub(r"(📌[^\n]+)\n\n+([^\n]+)", r"\1\n\2", text)
 
-    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
-    blocks = []
-    for ln in lines:
-        if blocks and (blocks[-1].startswith("📌") or ln.startswith("-")):
-            sep = "" if ln.startswith("-") else "\n"
-            blocks[-1] = blocks[-1] + sep + ln
-        else:
-            blocks.append(ln)
-    text = "\n\n".join(blocks)
-
-    # финальная страховка: если дефис всё-таки оторвался — сшиваем и делаем неразрывным
-    # ИСПРАВЛЕНО: "\\1\u2011" вместо r"\1\u2011"
-    text = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-(?=[а-яёa-z])", "\\1\u2011", text, flags=re.I)
-
+    # 8. Нормализуем лишние переносы
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
 
 
@@ -254,7 +267,6 @@ def _stem_tokens(s):
     return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
 
 def _fp_of(theme, headline, text=""):
-    # ИСПРАВЛЕНО: не включаем текст в отпечаток, чтобы избежать ложных срабатываний
     return sorted(_stem_tokens(f"{theme} {headline}"))
 
 def load_history():
@@ -303,11 +315,9 @@ def too_similar(theme, headline):
         return False
     for d in HISTORY:
         ot = set(d.get("fp") or [])
-        # ИСПРАВЛЕНО: порог схожести поднят с 0.6 до 0.8
         if ot and _contain(nt, ot) >= 0.8:
             return True
         oh = _stem_tokens(d.get("headline", ""))
-        # ИСПРАВЛЕНО: порог схожести заголовков поднят с 0.5 до 0.8
         if nh and oh and _contain(nh, oh) >= 0.8:
             return True
         ot2 = _stem_tokens(d.get("theme", ""))
@@ -366,7 +376,6 @@ def _ask_once(prompt, grounding, temp=0.4):
             print(f"    ⚠️ {model}: нет модели, пропускаю...")
             continue
             
-        # ИСПРАВЛЕНО: при 429 не висим, а сразу идем к следующей модели
         if r.status_code == 429:
             print(f"    ⚠️ {model}: 429 (превышен лимит), пробую следующую...")
             continue
@@ -433,8 +442,6 @@ def generate_post():
             response = ask_llm(archive_prompt(status_target))
             raw_text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"], clean=False)
             
-            # ИСПРАВЛЕНО: не отбрасываем текст из-за 1-2 невидимых символов, _clean() их вырежет.
-            # Проверяем только на сильное "залипание" спецсимволов.
             if len(GARBLE_RE.findall(raw_text)) > 10:
                 print(f"    ⚠️ Попытка {attempt}: сильное искажение символов, перегенерирую...")
                 continue
