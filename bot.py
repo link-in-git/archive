@@ -8,19 +8,18 @@ import json
 import re
 import textwrap
 import unicodedata
+from difflib import SequenceMatcher
 from PIL import Image, ImageDraw, ImageFont
 
 # ================= НАСТРОЙКИ =================
 TG_TOKEN = os.getenv("TG_TOKEN", "")
 TG_CHANNEL = os.getenv("TG_CHANNEL", "")
 TG_CHANNEL_URL = os.getenv("TG_CHANNEL_URL", "")
-
 VK_TOKEN = os.getenv("VK_TOKEN", "")
 VK_GROUP_TOKEN = os.getenv("VK_GROUP_TOKEN", "")
 VK_GROUP_ID = os.getenv("VK_GROUP_ID", "")
 VK_GROUP_URL = os.getenv("VK_GROUP_URL", "")
 VK_API_VERSION = "5.199"
-
 CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID", "")
 CF_API_TOKEN = os.getenv("CF_API_TOKEN", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -36,90 +35,16 @@ USED_TOPICS_FILE = os.getenv("USED_TOPICS_FILE", "used_topics.json")
 MAX_USED_TOPICS = 1000
 
 GARBLE_RE = re.compile(r"[\u0300-\u036f\u1d00-\ud7ff\u200b-\u200f\ufeff\u00ad\u2060]")
+LINE_SEPS = ("\u2028", "\u2029", "\u000b", "\u000c")
+HYPHEN_VARIANTS = ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
+                   "\ufe58", "\ufe63", "\uff0d", "\u00ad")
 
-OPEN_EXAMPLES = [
-    "рукопись Войнича", "каменные шары Дикис", "линии Наска", "диск Феста", "ронгоронго",
-    "линейное письмо А", "индская письменность", "тёмная материя", "тёмная энергия",
-    "барионная асимметрия", "происхождение жизни", "сознание", "механизм анестезии",
-    "почему лёд скользкий", "эффект Мпемба", "сонолюминесценция", "шаровая молния",
-    "огни Гессдален", "таосский гул", "свет землетрясений", "магниторецепция животных",
-    "зачем сон и сновидения", "почему мы зеваем", "высокотемпературная сверхпроводимость",
-    "турбулентность", "стрела времени", "назначение стоунхенджа", "как строили пирамиды",
-    "Брокенский призрак", "гало и солнечные столбы", "зелёный луч", "миражи",
-]
-
-SPARKS = [
-    "океан и глубины", "космос и астрономия", "земля и климат", "физика и парадоксы", "химия и материалы",
-    "биология и эволюция", "мозг и восприятие", "медицина и тело", "история и археология",
-    "технологии и изобретения", "животные и поведение", "растения и грибы", "микромир и микроорганизмы",
-    "геология и минералы", "атмосфера и погода", "звук и акустика", "свет и оптика",
-    "симбиоз и паразитизм", "регенерация", "навигация и миграции", "биолюминесценция", "криптобиоз",
-]
-
-SUBJECTS = {
-    "антикитера": ["антикитер", "древн компьютер", "шестерён"],
-    "поющие дюны": ["дюн", "бархан", "поющ", "гудящ"],
-    "осьминог/кровь": ["осьминог", "головоног", "три сердц", "голубая кровь"],
-    "шары Коста-Рики": ["шары", "коста-рик", "дикис", "сферы"],
-    "рукопись Войнича": ["войнич"],
-    "бермудский треугольник": ["бермуд"],
-    "стоунхендж": ["стоунхендж"],
-    "пирамиды/сфинкс": ["пирамид", "сфинкс"],
-    "терракотовая армия": ["терракот"],
-    "свитки Мёртвого моря": ["мёртвое море", "кумран"],
-    "нан мадол": ["нан мадол", "нан-мадол"],
-    "линии Наска": ["наска", "геоглиф"],
-    "моаи": ["моаи", "пасхи"],
-    "биолюминесценция": ["биолюмин", "светящ"],
-    "криптобиоз/тихоходки": ["криптобиоз", "тихоходк"],
-    "регенерация": ["регенер", "аксолотл", "планари"],
-    "бессмертие медузы": ["медуз", "бессмерт"],
-    "миграции": ["миграц", "перелёт"],
-    "навигация животных": ["навиг", "голуб", "черепах", "магнит"],
-    "эхолокация": ["эхолок", "летуч мыщ", "дельфин"],
-    "мимикрия": ["мимикр", "маскировк", "подражан"],
-    "симбиоз": ["симбиоз", "лишайник", "коралл"],
-    "паразитизм": ["паразит", "токсоплазм", "кордицепс"],
-    "экстремофилы": ["экстремофил", "кипяток", "кислот"],
-    "гидротермальные источники": ["гидротерм", "чёрн курильщ"],
-    "шаровая молния": ["шаров молн"],
-    "спрайты/эльфы": ["спрайт", "эльф", "молн ввыс"],
-    "зелёный луч": ["зелён луч"],
-    "миражи": ["мираж", "фата-моргана"],
-    "гало": ["гало", "солнечн столб"],
-    "полярное сияние": ["сияни", "аврора"],
-    "болотные огни": ["болотн огн", "блуждающ огн"],
-    "движущиеся камни": ["движущ камн", "долина смерт"],
-    "красные дожди": ["красн дожд", "кровав дожд"],
-    "рыбные дожди": ["рыбн дожд", "дожд из рыб"],
-    "огни землетрясений": ["огн землетряс", "сейсм огн"],
-    "вулканические молнии": ["вулкан молн", "пепел молн"],
-    "базальтовые колонны": ["базальт", "колонн"],
-    "кристаллы Найка": ["найк", "гигантск кристалл", "пещер кристалл"],
-    "подземные реки/сеноты": ["сенот", "подземн рек"],
-    "голубые дыры": ["голуб дыр"],
-    "бриниклы": ["бриникл", "ледян палец"],
-    "метановые пузыри во льду": ["метан", "пузыр во льд"],
-    "вечная мерзлота": ["мерзлот", "пермафрост"],
-    "кембрийский взрыв": ["кембрий", "эдиакар"],
-    "латимерия": ["латимер", "жив ископаем"],
-    "гинкго/вельвичия": ["гинкго", "вельвич"],
-    "янтарные включения": ["янтар", "инклюз"],
-    "багдадская батарея": ["багдад", "батаре"],
-    "диск Феста": ["фест", "диск фест"],
-    "rongorongo": ["ронгоронго", "пасхи письмен"],
-    "индская письменность": ["инд", "харапп", "печати"],
-    "сиамские кошки": ["сиамск", "кошк", "окрас", "пигмент"],
-    "гул Земли": ["гул", "таосск", "низкочастотн"],
-    "Брокенский призрак": ["брокен", "призрак", "тень на облак", "силуэт"],
-}
-
-def subject_of(theme, headline=""):
-    t = (theme + " " + headline).lower()
-    for subj, kws in SUBJECTS.items():
-        if any(k in t for k in kws):
-            return subj
-    return None
+EMOJI_CHARS = (
+    r"\U0001F000-\U0001FAFF"
+    r"\u2600-\u27BF"
+    r"\u2300-\u23FF"
+    r"\u2B00-\u2BFF"
+)
 
 STYLE_PREFIX = "Dark academic oil painting, chiaroscuro, dramatic candlelight, archival mystery, visible brushstrokes, canvas texture. "
 OIL_SUFFIX = (
@@ -132,24 +57,25 @@ OIL_SUFFIX = (
 
 
 # =====================================================
-# 0. ПРОМПТ
+# 0. ПРОМПТ (без жёстких списков тем)
 # =====================================================
 def archive_prompt(status_target):
-    examples = "; ".join(OPEN_EXAMPLES[:12])
-    sparks = "; ".join(random.sample(SPARKS, 6))
-    search_line = ("У тебя ЕСТЬ доступ к поиску: используй его, чтобы НАЙТИ и ПРОВЕРИТЬ реальную информацию САМ.\n"
-                   if GROUNDING else
-                   "Опирайся на свои надёжные знания; утверждай только проверенное.\n")
+    search_line = (
+        "У тебя ЕСТЬ доступ к поиску: используй его, чтобы НАЙТИ и ПРОВЕРИТЬ реальную информацию САМ.\n"
+        if GROUNDING else
+        "Опирайся на свои надёжные знания; утверждай только проверенное.\n"
+    )
     return (
         "Ты — ведущий канала «Архив необъяснимого». " + search_line +
+        "Тематика канала: реальные загадки, необъяснённые наукой явления, артефакты и места, "
+        "а также удивительные, но научно объяснённые природные, физические, биологические и исторические феномены. "
+        "САМОСТОЯТЕЛЬНО придумай и выбери ОДНУ конкретную, интересную, редкую или неожиданную тему в рамках этой тематики. "
+        "Не ограничивайся самыми известными примерами и списками — ищи свежий, захватывающий сюжет.\n"
         f"СТАТУС ЭТОГО ПОСТА: {status_target}.\n"
         "Если статус 🔒: выбери РЕАЛЬНО существующий, документированный объект/явление, у которого до сих пор "
         "НЕТ научного объяснения (или оно активно оспаривается).\n"
         "Если статус 🔓: выбери реальное явление, механизм которого наука в целом поняла; дай ПРАВИЛЬНОЕ объяснение.\n"
-        "Списки и примеры — ЛИШЬ примеры, НЕ ограничение. Выбирай ЛЮБУЮ тему в пределах тематики канала, "
-        "в т.ч. редкую, вне списков. Каждый пост — НОВАЯ тема, не повторяй уже опубликованное и их перефразы.\n"
-        f"Примеры открытых загадок (НЕ ограничение): {examples}.\n"
-        f"Искры-области (НЕ ограничение): {sparks}.\n"
+        "Каждый пост — НОВАЯ тема, не повторяй уже опубликованное и не пиши синонимичные перефразы.\n"
         "ПРАВДИВОСТЬ: НЕ выдумывай. БЕЗ имён людей/вузов/точных годов/точных цифр в тексте. "
         "НЕ преувеличивай. Не смешивай разные факты в один образ.\n"
         "ОРФОГРАФИЯ: проверь КАЖДОЕ слово — никаких опечаток, транслитераций и неологизмов. "
@@ -177,20 +103,20 @@ PROOFREAD_PROMPT = """
 # =====================================================
 # 1. ОЧИСТКА + ФОРМАТИРОВАНИЕ
 # =====================================================
-LINE_SEPS = ("\u2028", "\u2029", "\u000b", "\u000c")
-HYPHEN_VARIANTS = ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
-                   "\ufe58", "\ufe63", "\uff0d", "\u00ad")
-
-# Расширенный диапазон эмодзи (включая 🧬, 🦠, 📌, 🔒, 🔓 и т.д.)
-EMOJI_CHARS = (
-    r"\U0001F000-\U0001FAFF"
-    r"\u2600-\u27BF"
-    r"\u2300-\u23FF"
-    r"\u2B00-\u2BFF"
-)
+def _fix_tofu_emoji(s):
+    repl = {
+        "🪞": "🖼️", "🪟": "🖼️", "🫀": "❤️", "🫁": "💨",
+        "🫂": "🤗", "🫧": "💭", "🫠": "😅", "🫣": "🙈",
+        "🫤": "😕", "🫥": "😶", "🫨": "😵",
+    }
+    for k, v in repl.items():
+        s = s.replace(k, v)
+    s = re.sub(r"[\U0001FA70-\U0001FAFF]", "", s or "")
+    return s.replace("\ufe0f", "")
 
 def _clean(s):
-    s = (s or "").replace("**", "").replace("*", "").replace("#", "").replace("`", "")
+    s = _fix_tofu_emoji(s or "")
+    s = s.replace("**", "").replace("*", "").replace("#", "").replace("`", "")
     for ls in LINE_SEPS:
         if ls:
             s = s.replace(ls, "\n")
@@ -206,6 +132,7 @@ def _clean(s):
 
 
 def format_post(text):
+    text = _fix_tofu_emoji(text or "")
     for ls in LINE_SEPS:
         if ls:
             text = text.replace(ls, "\n")
@@ -214,60 +141,120 @@ def format_post(text):
         if h:
             text = text.replace(h, "-")
 
-    # 1. Статус 🔓/🔒 ВСЕГДА на отдельном абзаце, не съедаем переносы вокруг
+    # Статус 🔓/🔒 всегда отдельным абзацем
     text = re.sub(r"[ \t]*(🔓|🔒)[ \t]*", r"\n\n\1 ", text)
 
-    # 2. Страховка: сшиваем реальные дефисные разрывы через любые переносы
+    # Сшиваем дефисные разрывы
     text = re.sub(r"([а-яёa-z,;:])-\s*\n+\s*([а-яёa-z])", r"\1-\2", text, flags=re.I)
     text = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-([а-яёa-z])", r"\1-\2", text, flags=re.I)
 
-    # 3. Любой эмодзи в тексте — всегда с нового абзаца (\n\n)
-    text = re.sub(rf"[ \t]*(?<!\n)([{EMOJI_CHARS}])", r"\n\n\1", text)
-    text = re.sub(rf"\n+[ \t]*([{EMOJI_CHARS}])", r"\n\n\1", text)
+    # Любой эмодзи в середине текста -> новый абзац
+    text = re.sub(rf"(?<=[.!?…])\s+([{EMOJI_CHARS}])", r"\n\n\1", text)
+    text = re.sub(rf"[ \t]+([{EMOJI_CHARS}])", r"\n\n\1", text)
+    text = re.sub(rf"(?<!\n)([{EMOJI_CHARS}])", r"\n\n\1", text)
 
-    # 4. Разбиваем на абзацы
-    paras = re.split(r"\n\s*\n", text)
-    merged = [re.sub(r"\s*\n\s*", " ", p).strip() for p in paras]
-    merged = [p for p in merged if p]
-
-    # 5. Склеиваем только явные обрывы предложений (строчная буква + нет точки в конце)
-    out = []
-    for p in merged:
-        if not out:
-            out.append(p)
+    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    blocks = []
+    for ln in lines:
+        if not blocks:
+            blocks.append(ln)
             continue
-        # НЕ склеиваем, если абзац начинается с эмодзи/статуса
-        if re.match(rf"^([{EMOJI_CHARS}]|🔓|🔒)", p):
-            out.append(p)
-        elif p.startswith("-") or (
-            p[:1].islower()
-            and not out[-1].endswith((".", "!", "?", "…", ":"))
-        ):
-            out[-1] = (out[-1] + p) if p.startswith("-") else (out[-1] + " " + p)
+        prev = blocks[-1]
+        if re.match(rf"^([{EMOJI_CHARS}]|🔒|🔓)", ln):
+            blocks.append(ln)
+        elif prev.startswith("📌") or re.match(r"^(?:❌|✅)\s*Сохрани", prev):
+            blocks.append(ln)
+        elif ln[:1].islower() and not prev.endswith((".", "!", "?", "…", ":")):
+            blocks[-1] = prev + " " + ln
+        elif ln.startswith("-"):
+            blocks[-1] = prev + ln
         else:
-            out.append(p)
+            blocks.append(ln)
 
-    text = "\n\n".join(out)
+    text = "\n\n".join(blocks)
 
-    # 6. Внутрисловные дефисы -> неразрывный U+2011
+    # 📌 / Сохрани + вопрос с новой строки без пустой строки
+    text = re.sub(r"((?:📌|❌|✅)\s*Сохрани[^\n]*?[.!])\s+(?=[А-ЯЁA-Z])", r"\1\n", text)
+    text = re.sub(r"(📌[^\n]+)\n\n+", r"\1\n", text)
+    text = re.sub(r"((?:❌|✅)\s*Сохрани[^\n]+)\n\n+", r"\1\n", text)
+
+    # Внутрисловные дефисы -> неразрывный U+2011
     text = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "\u2011", text, flags=re.I)
-
-    # 7. Если после 📌 идёт вопрос — оставляем его на следующей строке (без пустой строки)
-    text = re.sub(r"(📌[^\n]+)\n\n+([^\n]+)", r"\1\n\2", text)
-
-    # 8. Нормализуем лишние переносы
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text
 
 
+def final_text(t):
+    t = t or ""
+    for ls in LINE_SEPS:
+        if ls:
+            t = t.replace(ls, "\n")
+    t = t.replace("\r\n", "\n").replace("\r", "\n")
+    t = re.sub(r"([а-яёa-z,;:])\s*\n+\s*-\s*([а-яёa-z])", r"\1-\2", t, flags=re.I)
+    t = re.sub(r"([а-яёa-z,;:])-\s*\n+\s*([а-яёa-z])", r"\1-\2", t, flags=re.I)
+    t = re.sub(r"(?<=[а-яёa-z])-(?=[а-яёa-z])", "\u2011", t, flags=re.I)
+    return t
+
+
 # =====================================================
-# 2. ИСТОРИЯ + ОТПЕЧАТКИ + ДЕДУП
+# 2. ИСТОРИЯ + МЯГКИЙ ДЕДУП (без блокировки категорий)
 # =====================================================
-def _stem_tokens(s):
-    return {w[:6] for w in re.findall(r"[а-яё]{4,}", (s or "").lower())}
+STOPWORDS = {
+    "для","или","при","без","под","над","про","что","как","это","тот","эта","эти",
+    "все","всё","еще","ещё","уже","если","когда","чтобы","тоже","только","себя",
+    "свой","своя","свои","они","она","оно","его","вам","вас","нам","нас","так",
+    "там","тут","чем","тем","кто","кого","кому","был","была","было","были","быть",
+    "есть","нет","очень","много","мало","более","менее","самый","самая","самое","самые",
+    "может","могут","нужно","надо","просто","всегда","никогда","иногда","часто",
+    "редко","почему","зачем","откуда","куда","какой","какая","какое","какие","такой",
+    "такая","такое","такие","этот","этого","этому","этом","этой","эту","который",
+    "которая","которое","которые","которого","которой","которым","которых","человек",
+    "человека","человеку","человеком","люди","людей","людям","людьми","людях"
+}
+
+GENERIC_STEMS = {
+    "тайн", "загад", "загадк", "феном", "явлен", "истор", "почем", "зачем",
+    "мозг", "психол", "механ", "эффект", "причин", "люд", "человек", "жизн",
+    "факт", "секрет", "скрыт", "необъясн", "объясн", "удивител"
+}
+
+RU_ENDINGS = (
+    "иями","ями","ами","иях","ях","ах","иям","ям","ам","ием","ем","ом","им","ым",
+    "ого","его","ому","ему","ых","их","ую","юю","ая","яя","ое","ее","ые","ие",
+    "ый","ий","ой","ей","ию","ия","ии","ие","ть","ти","ит","ет","ут","ют",
+    "ат","ят","ать","ять","ить","ешь","ишь","ете","ите","ал","ял","ил","ел","ала",
+    "яла","ила","ела","али","яли","или","ели","ться","тся","ется","ится","ание",
+    "ение","ания","ения","аний","ений","ностью","ности","ность","ства","ство",
+    "изация","ация","яция","овать","ировать","изм","ист","ова","ево"
+)
+
+def _stem_word(w):
+    w = w.lower().replace("ё", "е")
+    for suf in RU_ENDINGS:
+        if len(w) - len(suf) >= 3 and w.endswith(suf):
+            w = w[:-len(suf)]
+            break
+    for suf in ("а","я","ы","и","е","у","ю","о","ь","й"):
+        if len(w) >= 4 and w.endswith(suf):
+            w = w[:-1]
+            break
+    return w[:6]
+
+def _all_stem_tokens(s):
+    words = re.findall(r"[а-яёa-z]{3,}", (s or "").lower())
+    return {_stem_word(w) for w in words if w not in STOPWORDS}
+
+def _key_tokens(s):
+    toks = _all_stem_tokens(s)
+    key = {t for t in toks if t not in GENERIC_STEMS}
+    return key if key else toks
+
+def _norm_sorted_str(s):
+    toks = _key_tokens(s)
+    return " ".join(sorted(toks))
 
 def _fp_of(theme, headline, text=""):
-    return sorted(_stem_tokens(f"{theme} {headline}"))
+    return sorted(_key_tokens(f"{theme} {headline}"))
 
 def load_history():
     if os.path.exists(USED_TOPICS_FILE):
@@ -278,14 +265,10 @@ def load_history():
             if isinstance(data, list):
                 for d in data:
                     if isinstance(d, dict):
-                        if not d.get("fp"):
-                            d["fp"] = _fp_of(d.get("theme", ""), d.get("headline", ""))
-                        if not d.get("subject"):
-                            d["subject"] = subject_of(d.get("theme", ""), d.get("headline", ""))
+                        d["fp"] = _fp_of(d.get("theme", ""), d.get("headline", ""))
                         out.append(d)
                     elif isinstance(d, str):
-                        out.append({"theme": d, "headline": "", "subject": subject_of(d),
-                                    "fp": _fp_of(d, "")})
+                        out.append({"theme": d, "headline": "", "fp": _fp_of(d, "")})
             return out
         except Exception:
             pass
@@ -299,32 +282,47 @@ def save_history(lst):
         pass
 
 HISTORY = load_history()
-USED_SET = {d.get("theme", "") for d in HISTORY}
-USED_SUBJECTS = {d.get("subject") for d in HISTORY if d.get("subject")}
-
-def _contain(a, b):
-    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+USED_SET = {" ".join(d.get("theme", "").lower().split()).strip().rstrip(".,!?;:") for d in HISTORY}
 
 def too_similar(theme, headline):
-    if headline and headline.lower() in [d.get("headline", "").lower() for d in HISTORY]:
+    nh = (headline or "").strip().lower()
+    if nh and any(nh == d.get("headline", "").strip().lower() for d in HISTORY):
         return True
-    nt = _stem_tokens(theme + " " + headline)
-    nh = _stem_tokens(headline)
-    nt_theme = _stem_tokens(theme)
+
+    nt = _key_tokens(f"{theme} {headline}")
     if not nt:
-        return False
+        return True
+
+    n_norm = _norm_sorted_str(f"{theme} {headline}")
+    n_theme_norm = _norm_sorted_str(theme)
+
     for d in HISTORY:
-        ot = set(d.get("fp") or [])
-        if ot and _contain(nt, ot) >= 0.8:
-            return True
-        oh = _stem_tokens(d.get("headline", ""))
-        if nh and oh and _contain(nh, oh) >= 0.8:
-            return True
-        ot2 = _stem_tokens(d.get("theme", ""))
-        if ot2 and nt_theme:
-            thr = 0.60 if min(len(nt_theme), len(ot2)) <= 3 else 0.35
-            if len(nt_theme & ot2) / len(nt_theme | ot2) >= thr:
+        d_theme = d.get("theme", "")
+        d_head = d.get("headline", "")
+        ot = set(d.get("fp") or []) or _key_tokens(f"{d_theme} {d_head}")
+        if not ot:
+            continue
+
+        inter = len(nt & ot)
+        min_len = min(len(nt), len(ot))
+        contain = inter / min_len
+        jaccard = inter / len(nt | ot)
+
+        if min_len <= 2:
+            if inter >= 1 and contain >= 0.99:
                 return True
+        else:
+            if contain >= 0.66 or jaccard >= 0.50:
+                return True
+
+        d_norm = _norm_sorted_str(f"{d_theme} {d_head}")
+        if n_norm and d_norm and SequenceMatcher(None, n_norm, d_norm).ratio() >= 0.80:
+            return True
+
+        d_theme_norm = _norm_sorted_str(d_theme)
+        if n_theme_norm and d_theme_norm and SequenceMatcher(None, n_theme_norm, d_theme_norm).ratio() >= 0.78:
+            return True
+
     return False
 
 
@@ -349,7 +347,7 @@ def _gemini_session():
         sess.proxies = {"http": GEMINI_PROXY, "https": GEMINI_PROXY}
     return sess
 
-def _gemini_call(model, prompt, sess, grounding, temp=0.4):
+def _gemini_call(model, prompt, sess, grounding, temp=0.5):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -363,7 +361,7 @@ def _gemini_call(model, prompt, sess, grounding, temp=0.4):
         r = sess.post(url, json=body, timeout=(15, 240))
     return r
 
-def _ask_once(prompt, grounding, temp=0.4):
+def _ask_once(prompt, grounding, temp=0.5):
     sess = _gemini_session()
     for model in GEMINI_MODELS:
         try:
@@ -371,38 +369,31 @@ def _ask_once(prompt, grounding, temp=0.4):
         except requests.exceptions.Timeout:
             print(f"    ⚠️ {model}: таймаут, след. модель...")
             continue
-            
         if r.status_code == 404:
             print(f"    ⚠️ {model}: нет модели, пропускаю...")
             continue
-            
         if r.status_code == 429:
-            print(f"    ⚠️ {model}: 429 (превышен лимит), пробую следующую...")
+            print(f"    ⚠️ {model}: 429 (лимит), пробую следующую...")
             continue
-            
         if r.status_code == 503:
             print(f"    ⚠️ {model}: 503 (перегрузка), жду 10с...")
             time.sleep(10)
             continue
-            
         if r.status_code != 200:
             print(f"    ❌ {model} HTTP {r.status_code}: {r.text[:200]}")
             continue
-            
         data = r.json()
         cands = data.get("candidates") or []
         if not cands:
             print(f"    ⚠️ {model}: пустой ответ (возможно, блокировка)")
             continue
-            
         parts = cands[0].get("content", {}).get("parts", [])
         text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
         if text:
             return text
-            
     return ""
 
-def ask_llm(prompt, grounding=None, temp=0.4):
+def ask_llm(prompt, grounding=None, temp=0.5):
     if grounding is None:
         grounding = GROUNDING
     if grounding:
@@ -432,45 +423,60 @@ def proofread_headline(theme, headline):
 # =====================================================
 # 4. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
+def build_history_block(limit=100):
+    items = []
+    for d in HISTORY[-limit:]:
+        th = (d.get("theme") or "").strip()
+        hd = (d.get("headline") or "").strip()
+        if th or hd:
+            items.append(f"- {th}" + (f" | {hd}" if hd else ""))
+    if not items:
+        return ""
+    return (
+        "\nУЖЕ ОПУБЛИКОВАНО (НЕ ПОВТОРЯЙ эти темы и не пиши их перефразы/синонимы):\n"
+        + "\n".join(items) + "\n"
+    )
+
 def generate_post():
     print(f"\n[{time.strftime('%H:%M:%S')}] Архив, генерирую (в базе {len(HISTORY)} тем)")
-    status_target = ("🔒 настоящая загадка (реально существует, но НЕ объяснено)"
-                     if len(HISTORY) % 2 == 0 else
-                     "🔓 объяснено, но удивительно (механизм наукой понят)")
+    status_target = (
+        "🔒 настоящая загадка (реально существует, но НЕ объяснено)"
+        if len(HISTORY) % 2 == 0 else
+        "🔓 объяснено, но удивительно (механизм наукой понят)"
+    )
     for attempt in range(1, 6):
         try:
-            response = ask_llm(archive_prompt(status_target))
+            prompt = archive_prompt(status_target) + build_history_block(100)
+            response = ask_llm(prompt)
             raw_text = _extract(response, "ТЕКСТ:", ["ПРОМПТ:"], clean=False)
-            
+
             if len(GARBLE_RE.findall(raw_text)) > 10:
                 print(f"    ⚠️ Попытка {attempt}: сильное искажение символов, перегенерирую...")
                 continue
-                
+
             theme = _extract(response, "ТЕМА:", ["ЗАГОЛОВОК:", "ТЕКСТ:", "ПРОМПТ:"])
             headline = _extract(response, "ЗАГОЛОВОК:", ["ТЕКСТ:", "ПРОМПТ:"])
             text = _clean(raw_text)
             img_prompt = _extract(response, "ПРОМПТ:", [])
-            if not theme or not text or not img_prompt:
+            if not theme or not text:
                 print(f"    ⚠️ Попытка {attempt}: неполный ответ. Сырой: {response[:300]!r}")
                 continue
-                
+            if not img_prompt:
+                img_prompt = f"{theme}, {headline}"
+
             headline = proofread_headline(theme, headline)
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
-            subj = subject_of(theme, headline)
-            
-            if norm in USED_SET or too_similar(theme, headline) or (subj and subj in USED_SUBJECTS):
-                print(f"    ⚠️ Попытка {attempt}: повтор/перефраз, повторяю...")
+
+            if norm in USED_SET or too_similar(theme, headline):
+                print(f"    ⚠️ Попытка {attempt}: точный повтор/перефраз ({theme!r}), повторяю...")
                 continue
-                
+
             fp = _fp_of(theme, headline, text)
-            HISTORY.append({"theme": norm, "headline": headline, "subject": subj, "fp": fp})
+            HISTORY.append({"theme": norm, "headline": headline, "fp": fp})
             USED_SET.add(norm)
-            if subj:
-                USED_SUBJECTS.add(subj)
             save_history(HISTORY)
             print(f"✅ Пост готов! Тема: «{theme}» / Заголовок: «{headline}»")
             return headline, text, img_prompt
-            
         except Exception as e:
             print(f"❌ Ошибка ИИ (попытка {attempt}): {e}")
             time.sleep(3 * attempt)
@@ -643,10 +649,10 @@ def post_to_vk(text, image_path=None):
     print("\n[-] ВК...")
     if not VK_GROUP_TOKEN or not VK_GROUP_ID:
         print("⚠️ пропуск ВК")
-        return
+        return False
     if not image_path or not os.path.exists(image_path):
         print("🚫 Нет фото — ВК НЕ публикуем")
-        return
+        return False
     gid = str(VK_GROUP_ID).lstrip("-")
     owner_id = -int(gid)
     print("    [1/2] Загружаю фото...")
@@ -655,7 +661,8 @@ def post_to_vk(text, image_path=None):
         print(f"    ✅ Фото: {att}")
     except Exception as e:
         print(f"    🚫 Фото не загружено: {e} — ВК НЕ публикуем")
-        return
+        return False
+    text = final_text(text)
     if TG_CHANNEL_URL:
         text = f"{text}\n\n🔵 Посты каждый день и в Telegram:\n{TG_CHANNEL_URL}"
     print("    [2/2] Публикую пост...")
@@ -663,8 +670,9 @@ def post_to_vk(text, image_path=None):
     post = vk_request("wall.post", VK_GROUP_TOKEN, **params)
     if "error" in post:
         print(f"    ❌ wall.post: {post['error']}")
-    else:
-        print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
+        return False
+    print(f"    ✅ ВК опубликован. ID: {post['response']['post_id']}")
+    return True
 
 
 # =====================================================
@@ -687,23 +695,26 @@ def _tg_request(method, data=None, files=None):
 
 def post_to_telegram(text, image_path=None):
     if not TG_TOKEN or not TG_CHANNEL:
-        return
+        return False
     print("\n[-] Telegram...")
     if not image_path or not os.path.exists(image_path):
         print("🚫 Нет фото — Telegram НЕ публикуем")
-        return
+        return False
+    text = final_text(text)
     link = f"\n\n🔵 Посты каждый день и в ВК:\n{VK_GROUP_URL}" if VK_GROUP_URL else ""
     full = text + link
     if len(full) <= 1024:
         caption, extra = full, None
     else:
-        caption, extra = text.split("\n")[0][:200], full
+        caption, extra = final_text(text.split("\n")[0][:200]), full
     with open(image_path, "rb") as ph:
         r = _tg_request("sendPhoto",
                         data={"chat_id": TG_CHANNEL, "caption": caption},
                         files={"photo": ("image.jpg", ph, "image/jpeg")})
+    ok = False
     if r is not None and r.status_code == 200:
         print("✅ Telegram: фото")
+        ok = True
         if extra:
             r2 = _tg_request("sendMessage", data={"chat_id": TG_CHANNEL, "text": extra})
             if r2 is not None and r2.status_code == 200:
@@ -712,6 +723,7 @@ def post_to_telegram(text, image_path=None):
                 print(f"❌ ТГ текст: {r2.text[:200] if r2 is not None else 'нет ответа'}")
     else:
         print(f"❌ ТГ: {r.text[:200] if r is not None else 'нет ответа'}")
+    return ok
 
 
 # =====================================================
@@ -723,21 +735,23 @@ def run_once():
         text = format_post(_clean(text))
         if not text or not img_prompt:
             print("⚠️ Нет текста/промпта — пропускаю прогон")
-            return
+            return False
         image_path = make_image(img_prompt)
         if not image_path:
             print("🚫 Фото не получено — пост НЕ публикуется")
-            return
+            return False
         if headline:
             image_path = add_text_to_image(image_path, headline)
-        post_to_vk(text, image_path)
-        post_to_telegram(text, image_path)
+        ok_vk = post_to_vk(text, image_path)
+        ok_tg = post_to_telegram(text, image_path)
         if image_path and os.path.exists(image_path):
             os.remove(image_path)
             print("🗑️ временный файл удалён")
+        return ok_vk or ok_tg
     except Exception as e:
         print(f"💥 {e}")
         import traceback; traceback.print_exc()
+        return False
 
 if __name__ == "__main__":
     if os.getenv("RUN_ONCE") == "1":
