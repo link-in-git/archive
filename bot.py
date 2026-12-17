@@ -349,16 +349,26 @@ def _gemini_session():
 
 def _gemini_call(model, prompt, sess, grounding, temp=0.5):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    gen_cfg = {"temperature": temp, "maxOutputTokens": 4096}
+    if "2.5" in model:
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": temp, "maxOutputTokens": 1500},
+        "generationConfig": gen_cfg,
     }
     if grounding:
         body["tools"] = [{"google_search": {}}]
     r = sess.post(url, json=body, timeout=(15, 240))
-    if grounding and r.status_code == 400:
-        body.pop("tools", None)
-        r = sess.post(url, json=body, timeout=(15, 240))
+    if r.status_code == 400:
+        changed = False
+        if "thinkingConfig" in body["generationConfig"]:
+            body["generationConfig"].pop("thinkingConfig", None)
+            changed = True
+        if grounding:
+            body.pop("tools", None)
+            changed = True
+        if changed:
+            r = sess.post(url, json=body, timeout=(15, 240))
     return r
 
 def _ask_once(prompt, grounding, temp=0.5):
@@ -387,7 +397,12 @@ def _ask_once(prompt, grounding, temp=0.5):
         if not cands:
             print(f"    ⚠️ {model}: пустой ответ (возможно, блокировка)")
             continue
-        parts = cands[0].get("content", {}).get("parts", [])
+        cand = cands[0]
+        finish = cand.get("finishReason", "")
+        if finish in ("MAX_TOKENS", "SAFETY", "RECITATION"):
+            print(f"    ⚠️ {model}: ответ оборван/заблокирован ({finish}), пробую следующую...")
+            continue
+        parts = cand.get("content", {}).get("parts", [])
         text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
         if text:
             return text
@@ -423,6 +438,16 @@ def proofread_headline(theme, headline):
 # =====================================================
 # 4. ГЕНЕРАЦИЯ ПОСТА
 # =====================================================
+def _is_complete_text(text):
+    t = (text or "").strip()
+    if len(t) < 150:
+        return False
+    if re.search(r"[а-яёa-z0-9]$", t, flags=re.I):
+        return False
+    if not re.search(r"[.!?…]", t[-5:]):
+        return False
+    return True
+
 def build_history_block(limit=100):
     items = []
     for d in HISTORY[-limit:]:
@@ -463,6 +488,10 @@ def generate_post():
                 continue
             if not img_prompt:
                 img_prompt = f"{theme}, {headline}"
+
+            if not _is_complete_text(text):
+                print(f"    ⚠️ Попытка {attempt}: текст оборван или слишком короткий (len={len(text)}), перегенерирую...")
+                continue
 
             headline = proofread_headline(theme, headline)
             norm = " ".join(theme.lower().split()).strip().rstrip(".,!?;:")
@@ -665,6 +694,7 @@ def post_to_vk(text, image_path=None):
     text = final_text(text)
     if TG_CHANNEL_URL:
         text = f"{text}\n\n🔵 Посты каждый день и в Telegram:\n{TG_CHANNEL_URL}"
+    print("    ОТПРАВКА ВК:", repr(text[:220]))
     print("    [2/2] Публикую пост...")
     params = {"owner_id": owner_id, "message": text, "from_group": 1, "attachments": att}
     post = vk_request("wall.post", VK_GROUP_TOKEN, **params)
@@ -707,6 +737,7 @@ def post_to_telegram(text, image_path=None):
         caption, extra = full, None
     else:
         caption, extra = final_text(text.split("\n")[0][:200]), full
+    print("    ОТПРАВКА ТГ:", repr(caption[:220]))
     with open(image_path, "rb") as ph:
         r = _tg_request("sendPhoto",
                         data={"chat_id": TG_CHANNEL, "caption": caption},
